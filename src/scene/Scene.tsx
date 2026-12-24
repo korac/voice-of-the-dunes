@@ -3,10 +3,16 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { config } from "../config";
 import { reducedMotion, type Theme, useStore } from "../state";
 import { createBake } from "../terrain/bake";
+import { height } from "../terrain/height";
+import { pointer } from "../game/controls";
+import { round, step } from "../game/round";
 import { CameraRig } from "./CameraRig";
+import { Device } from "./Device";
 import { Drift } from "./Drift";
+import { Dust } from "./Dust";
 import { env, setCycle } from "./env";
 import { Finish } from "./Finish";
+import { Hands } from "./Hands";
 import { Sky } from "./Sky";
 import { Terrain } from "./Terrain";
 
@@ -46,6 +52,7 @@ function advance(c: Cycle, theme: Theme, dt: number) {
 
 export function Scene() {
   const gl = useThree((s) => s.gl);
+  const camera = useThree((s) => s.camera);
   const bake = useMemo(() => createBake(gl), [gl]);
   useEffect(() => () => bake.dispose(), [bake]);
 
@@ -55,20 +62,24 @@ export function Scene() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     env.time.value += dt;
+    step(dt);
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
   });
 
   useEffect(() => {
-    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl } });
-  }, [bake, gl]);
+    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl, round, pointer, camera, height } });
+  }, [bake, gl, camera]);
 
   return (
     <>
       <CameraRig />
       <Terrain bake={bake} />
       <Sky />
+      <Device />
+      <Hands />
       <Drift />
+      <Dust />
       <Finish />
     </>
   );

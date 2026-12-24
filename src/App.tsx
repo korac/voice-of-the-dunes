@@ -4,7 +4,8 @@ import { PerformanceMonitor } from "@react-three/drei";
 import * as THREE from "three";
 import { config } from "./config";
 import { Scene } from "./scene/Scene";
-import { ThemeButton } from "./ui/ThemeButton";
+import { Corner } from "./ui/Corner";
+import { Overlay } from "./ui/Overlay";
 
 const Q = config.quality;
 
@@ -31,7 +32,8 @@ export function App() {
           <Scene />
         </PerformanceMonitor>
       </Canvas>
-      <ThemeButton />
+      <Overlay />
+      <Corner />
     </>
   );
 }

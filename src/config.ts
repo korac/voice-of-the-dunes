@@ -25,6 +25,38 @@ export const config = {
     minPixelRatio: 0.75,
   },
 
+  /** The sand you can touch: an arc around your knees. */
+  reach: { near: 0.85, far: 1.75, side: 56 },
+
+  resonance: {
+    /** Size of the strong spot, and how far it moves between rounds. */
+    spot: 0.34,
+    apart: 0.9,
+    /** The rest of the sand never sounds better than this. */
+    elsewhere: 0.45,
+  },
+
+  round: {
+    /** From the click to the fist landing. */
+    strikeDelay: 0.13,
+    strikePause: 0.34,
+    plantHold: 0.6,
+    windSeconds: 2,
+    /** Wait before the approach, on dead sand and on the best spot. */
+    waitPoor: [25, 35],
+    waitGood: [10, 18],
+  },
+
+  device: {
+    height: 0.56,
+    /** One bar of its rhythm: a heavy hit and a lighter one, like a slow heart. */
+    bar: 1.8,
+    hits: [
+      [0, 1],
+      [0.42, 0.62],
+    ],
+  },
+
   /** Angles: azimuth 0 is straight ahead and grows to the right. */
   light: {
     // Where the discs are drawn. Both only ever travel down: in from `above`,

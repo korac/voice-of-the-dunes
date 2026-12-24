@@ -5,6 +5,7 @@ import { type Bake, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
 import { heightGLSL, noiseGLSL } from "../terrain/height";
 import { config } from "../config";
 import { hazeGLSL, skyGLSL, windGLSL } from "./env";
+import { ground, groundGLSL } from "./ground";
 import { shader } from "./shader";
 
 const SECTORS = 12;
@@ -69,7 +70,7 @@ out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
 uniform float time, accent, dayPhase, pixelAngle;
-${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}
+${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}
 /** Noise and its slope: (dx, dy). */
 vec3 noiseSlope(vec2 p) {
   vec2 i = floor(p);
@@ -134,6 +135,7 @@ void main() {
   float grain2 = mix(hash21(gc + 913), hash21(gd + 913), blend) - 0.5;
   float grainFade = 1.0 - smoothstep(3.0, 40.0, dist);
   g += vec2(grain, grain2) * 0.075 * grainFade;
+  if (dist < 6.0) g = mix(g, s.yz, 0.7 * smoothstep(0.0, 0.05, length(markSlope(p)))) + markSlope(p);
   vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
 
   // Shadow: is this point above the line the light clears?
@@ -148,6 +150,7 @@ void main() {
     sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x - h.x);
   }
   sun *= 0.2;
+  if (dist < 14.0) sun *= postShadow(p, keyDir);
 
   float ndl = max(dot(N, keyDir), 0.0);
   float ndl0 = max(dot(N0, keyDir), 0.0);
@@ -230,6 +233,7 @@ export function Terrain({ bake }: { bake: Bake }) {
       fragmentShader,
       side: THREE.DoubleSide,
       uniforms: {
+        ...ground,
         surface: { value: bake.surface },
         shadow: { value: bake.shadow },
         pixelAngle: { value: 0.001 },

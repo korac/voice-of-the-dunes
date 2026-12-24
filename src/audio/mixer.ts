@@ -1,0 +1,90 @@
+import { createKit } from "./kit";
+import * as sounds from "./sounds";
+
+export type Hearing = {
+  /** 0 light, 1 dark. */
+  dayPhase: number;
+  /** 0 to 1: how much wind is left. */
+  wind: number;
+};
+
+/** The whole soundscape on one context. */
+export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
+  const kit = createKit(ctx);
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -9;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.22;
+  const master = kit.gain(1, destination);
+  // Whatever the limiter is too slow for is rounded off instead of clipped.
+  const round = ctx.createWaveShaper();
+  round.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+    const x = (i / 1024 - 1) * 2;
+    return Math.abs(x) < 0.6 ? x : Math.sign(x) * (0.6 + 0.38 * Math.tanh((Math.abs(x) - 0.6) / 0.38));
+  });
+  limiter.connect(kit.gain(0.5, round));
+  round.connect(master);
+  const main = kit.gain(0.72, limiter);
+  const tail = kit.hollow(3.2, kit.gain(1.5, main));
+
+  // Wind. By day a wide, warm rush; at night a thin, cold whistle.
+  const air = kit.gain(0, main);
+  const day = kit.gain(0, air);
+  const night = kit.gain(0, air);
+  const bands = [
+    kit.filter("bandpass", 310, 0.5, kit.gain(0.75, day)),
+    kit.filter("bandpass", 900, 0.8, kit.gain(0.16, day)),
+    kit.filter("bandpass", 210, 0.7, kit.gain(0.5, night)),
+    kit.filter("bandpass", 640, 9, kit.gain(0.32, night)),
+    kit.filter("bandpass", 1130, 14, kit.gain(0.14, night)),
+  ];
+  kit.loop("brown", bands[0], 0.9);
+  kit.loop("white", bands[1]);
+  kit.loop("brown", bands[2], 0.7);
+  kit.loop("white", bands[3], 0.8);
+  kit.loop("white", bands[4], 1.1);
+
+  // The device sounds from where it stands.
+  const post = ctx.createPanner();
+  post.panningModel = "equalpower";
+  post.refDistance = 1.6;
+  post.rolloffFactor = 0.6;
+  post.connect(main);
+
+  const ratchetOut = kit.gain(2.2, post);
+
+  let gust = 0;
+  const ease = (p: AudioParam, v: number, seconds: number) => p.setTargetAtTime(v, ctx.currentTime, seconds);
+
+  return {
+    ctx, kit, master, main, tail,
+    fist: (r: number, pan: number, at = ctx.currentTime) => {
+      const side = ctx.createStereoPanner();
+      side.pan.value = pan;
+      side.connect(main);
+      sounds.fist(kit, at, r, side, tail);
+    },
+    drum: (strength: number, r: number, at = ctx.currentTime) => sounds.drum(kit, at, strength, r, post, tail),
+    ratchet: (t: number, at = ctx.currentTime) => sounds.ratchet(kit, at, t, ratchetOut),
+    sink: (at = ctx.currentTime) => sounds.sink(kit, at, post, tail),
+    placeDevice(x: number, y: number, z: number) {
+      post.positionX.value = x;
+      post.positionY.value = y;
+      post.positionZ.value = z;
+    },
+    /** Called every frame. */
+    update(h: Hearing, dt: number) {
+      gust += dt;
+      const swell = 0.62 + 0.24 * Math.sin(gust * 0.41) + 0.14 * Math.sin(gust * 1.07 + 2);
+      ease(air.gain, h.wind * swell, 1.3);
+      ease(day.gain, 1 - h.dayPhase, 0.3);
+      ease(night.gain, h.dayPhase, 0.3);
+      ease(bands[1].frequency, 700 + 500 * swell, 0.8);
+      ease(bands[3].frequency, 520 + 260 * swell, 0.9);
+      ease(bands[4].frequency, 980 + 380 * Math.sin(gust * 0.23), 1.2);
+    },
+  };
+}
+
+export type Mixer = ReturnType<typeof createMixer>;

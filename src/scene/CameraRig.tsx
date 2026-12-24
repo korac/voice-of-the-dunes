@@ -2,36 +2,46 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
+import { listen, pointer, updateControls } from "../game/controls";
+import { round } from "../game/round";
 import { reducedMotion } from "../state";
 import { groundY } from "../terrain/bake";
+import { updateAudio } from "../audio";
 
 const C = config.camera;
 const rad = THREE.MathUtils.degToRad;
+const { damp } = THREE.MathUtils;
 /** Gentle around the middle of the screen, faster towards the edges. */
 const ease = (v: number) => Math.sign(v) * Math.pow(Math.min(Math.abs(v), 1), 1.4);
 
+/** How far the player leans towards the sand they are working on. */
+function leanTarget(out: THREE.Vector3) {
+  const at = round.phase === "wind" ? round.device : round.phase === "probe" ? (round.fist ?? pointer.sand) : null;
+  if (!at) return out.set(0, 0, 0);
+  const effort = round.phase === "wind" ? 0.24 : round.fist ? 0.26 : 0.16;
+  return out.set(at.x * effort, -effort * 0.5, at.z * effort);
+}
+
 export function CameraRig() {
   const camera = useThree((s) => s.camera);
-  const aim = useRef({ x: 0, y: 0 });
-  const look = useRef({ yaw: 0, pitch: 0 });
+  const canvas = useThree((s) => s.gl.domElement);
+  const look = useRef({ yaw: 0, pitch: 0, lean: new THREE.Vector3(), to: new THREE.Vector3() });
 
-  useEffect(() => {
-    const move = (e: PointerEvent) => {
-      aim.current.x = (e.clientX / window.innerWidth) * 2 - 1;
-      aim.current.y = (e.clientY / window.innerHeight) * 2 - 1;
-    };
-    window.addEventListener("pointermove", move);
-    return () => window.removeEventListener("pointermove", move);
-  }, []);
+  useEffect(() => listen(canvas), [canvas]);
 
   useFrame(({ clock }, delta) => {
     const l = look.current;
     const dt = Math.min(delta, 0.1);
-    l.yaw = THREE.MathUtils.damp(l.yaw, -ease(aim.current.x) * C.lookYaw, C.lookDamping, dt);
-    l.pitch = THREE.MathUtils.damp(l.pitch, -ease(aim.current.y) * C.lookPitch, C.lookDamping, dt);
+    l.yaw = damp(l.yaw, -ease(pointer.x) * C.lookYaw, C.lookDamping, dt);
+    l.pitch = damp(l.pitch, -ease(pointer.y) * C.lookPitch, C.lookDamping, dt);
+    leanTarget(l.to);
+    for (const k of ["x", "y", "z"] as const) l.lean[k] = damp(l.lean[k], l.to[k], round.fist ? 9 : 3.2, dt);
     const breath = reducedMotion() ? 0 : Math.sin((clock.elapsedTime / C.breathPeriod) * Math.PI * 2);
-    camera.position.set(0, groundY + C.eyeHeight + breath * C.breathHeight, 0);
+    camera.position.set(0, groundY + C.eyeHeight + breath * C.breathHeight, 0).add(l.lean);
     camera.rotation.set(rad(C.restPitch + l.pitch + breath * C.breathPitch), rad(l.yaw), 0, "YXZ");
+    camera.updateMatrixWorld();
+    updateControls(camera, dt);
+    updateAudio(camera, dt);
   });
   return null;
 }
