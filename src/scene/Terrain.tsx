@@ -1,0 +1,256 @@
+import { useMemo } from "react";
+import { useFrame } from "@react-three/fiber";
+import * as THREE from "three";
+import { type Bake, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
+import { heightGLSL, noiseGLSL } from "../terrain/height";
+import { env, hazeGLSL, skyGLSL, skyUniforms } from "./env";
+import { config } from "../config";
+
+const SECTORS = 12;
+const ARC = (240 * Math.PI) / 180; // widest look, plus half of a wide screen
+const COLUMNS = 96;
+/** Rings of vertices: [radius, rows from the previous radius]. Most go where crests are seen against the sky. */
+const RINGS = [
+  [8, 110],
+  [900, 520],
+  [R_MAX, 90],
+] as const;
+const radii = [R_MIN as number];
+for (const [to, rows] of RINGS) {
+  const from = radii[radii.length - 1];
+  for (let i = 1; i <= rows; i++) radii.push(from * Math.pow(to / from, i / rows));
+}
+const ROWS = radii.length - 1;
+
+/** One wedge of a fan around the player: dense at the hands, coarse at the horizon. */
+function wedge(index: number) {
+  const angle0 = -ARC / 2 + (ARC / SECTORS) * index;
+  const position = new Float32Array((COLUMNS + 1) * (ROWS + 1) * 3);
+  const indices = new Uint32Array(COLUMNS * ROWS * 6);
+  let v = 0;
+  let n = 0;
+  for (let j = 0; j <= ROWS; j++) {
+    const r = radii[j];
+    for (let i = 0; i <= COLUMNS; i++) {
+      const a = angle0 + ((ARC / SECTORS) * i) / COLUMNS;
+      position[v++] = Math.sin(a) * r;
+      position[v++] = 0;
+      position[v++] = -Math.cos(a) * r;
+      if (i < COLUMNS && j < ROWS) {
+        const p = j * (COLUMNS + 1) + i;
+        const q = p + COLUMNS + 1;
+        indices.set([p, p + 1, q, p + 1, q + 1, q], n);
+        n += 6;
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  g.setIndex(new THREE.BufferAttribute(indices, 1));
+  g.computeBoundingBox();
+  g.boundingBox!.min.y = -5;
+  g.boundingBox!.max.y = 140;
+  g.boundingSphere = g.boundingBox!.getBoundingSphere(new THREE.Sphere());
+  return g;
+}
+
+const vertexShader = /* glsl */ `
+out vec3 vWorld;
+${noiseGLSL}${heightGLSL}
+void main() {
+  vWorld = vec3(position.x, terrainHeight(position.xz), position.z);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
+}`;
+
+const fragmentShader = /* glsl */ `
+in vec3 vWorld;
+out vec4 outColor;
+uniform sampler2D surface, shadow;
+uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
+uniform float time, accent, dayPhase, pixelAngle;
+${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}
+
+/** Noise and its slope: (dx, dy). */
+vec3 noiseSlope(vec2 p) {
+  vec2 i = floor(p);
+  vec2 w = p - i;
+  vec2 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
+  vec2 du = 30.0 * w * w * (w * (w - 2.0) + 1.0);
+  ivec2 c = ivec2(i);
+  float a = hash21(c);
+  float b = hash21(c + ivec2(1, 0));
+  float d = hash21(c + ivec2(0, 1));
+  float e = hash21(c + ivec2(1, 1));
+  float k = a - b - d + e;
+  return vec3(a + (b - a) * u.x + (d - a + k * u.x) * u.y, du * vec2(b - a + k * u.y, d - a + k * u.x));
+}
+
+/** Wind ripples: long sinuous lines, broad troughs and narrow crests. Returns their slope. */
+vec2 rippleSlope(vec2 p, vec2 dir, float len, float wander, float tall, vec2 reach) {
+  // Fade out before the lines get finer than the pixels. The reach is the ground
+  // one pixel covers; screen derivatives are too noisy for this.
+  float fade = 1.0 - smoothstep(0.16, 0.5, (abs(dot(reach, dir)) + length(reach) * 0.15) / len);
+  if (fade * tall <= 0.0) return vec2(0.0);
+  vec3 n1 = noiseSlope(p / (len * 13.0));
+  vec3 n2 = noiseSlope(p / (len * 4.3) + 17.0);
+  vec3 n3 = noiseSlope(p / (len * 1.9) + 31.0);
+  float a = 6.2831853 * (dot(p, dir) / len + wander * (2.2 * n1.x + 0.62 * n2.x + 0.16 * n3.x));
+  vec2 da = 6.2831853 / len * (dir + wander * (2.2 / 13.0 * n1.yz + 0.62 / 4.3 * n2.yz + 0.16 / 1.9 * n3.yz));
+  float bent = a + 0.6 * sin(a);
+  float s = sin(bent) * 0.5 + 0.5; // height is 1.7 s squared
+  return 1.7 * s * cos(bent) * (1.0 + 0.6 * cos(a)) * da * tall * fade;
+}
+
+void main() {
+  vec3 toEye = cameraPosition - vWorld;
+  float dist = length(toEye);
+  vec3 V = toEye / dist;
+  vec2 p = vWorld.xz;
+
+  vec2 uv = toPolar(p);
+  vec4 s = texture(surface, uv);
+  vec3 N0 = normalize(vec3(-s.y, 1.0, -s.z));
+  float steep = length(s.yz);
+  float calm = 1.0 - smoothstep(0.30, 0.52, steep); // slip faces are smooth
+
+  // Ripple strength wanders, so the pattern never reads as wallpaper.
+  float patchy = 0.45 + 0.75 * noise(p / 6.5 + 5.0);
+  vec2 reach = -V.xz / max(length(V.xz), 1e-3) * dist * pixelAngle / max(dot(N0, V), 0.02);
+  vec2 g = s.yz;
+  g += rippleSlope(p, vec2(-0.80, 0.60), 0.15, 1.5, 0.0064 * calm * patchy, reach);
+  g += rippleSlope(p, vec2(-0.62, 0.785), 0.95, 1.4, 0.017 * calm * (1.2 - 0.5 * patchy), reach);
+  g += rippleSlope(p, vec2(-0.5, 0.866), 7.5, 1.1, 0.06 * calm, reach);
+  // Thin slides running down the steep faces.
+  float slide = noise(vec2(dot(p, normalize(vec2(-s.z, s.y) + 1e-4)) * 1.1, dot(p, s.yz) * 0.10));
+  g += (slide - 0.5) * 0.10 * s.yz * (1.0 - calm);
+
+  // Grain, in cells that double in size with distance to stay about a pixel wide.
+  float level = log2(max(dist * pixelAngle * 1.1, 0.0012));
+  float cell = exp2(floor(level));
+  float blend = fract(level);
+  ivec2 gc = ivec2(floor(p / cell));
+  ivec2 gd = ivec2(floor(p / (cell * 2.0)));
+  float grain = mix(hash21(gc), hash21(gd), blend) - 0.5;
+  float grain2 = mix(hash21(gc + 913), hash21(gd + 913), blend) - 0.5;
+  float grainFade = 1.0 - smoothstep(3.0, 40.0, dist);
+  g += vec2(grain, grain2) * 0.075 * grainFade;
+  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+
+  // Shadow: is this point above the line the light clears?
+  // Compared at five points and averaged, which hides the map's texels.
+  vec2 sh = texture(shadow, uv).rg;
+  float y = s.x;
+  float sun = 0.0;
+  for (int i = 0; i < 5; i++) {
+    vec2 o = i == 0 ? vec2(0.0) : vec2(i < 3 ? -0.9 : 0.9, i % 2 == 0 ? -0.9 : 0.9) / vec2(2048.0, 1024.0);
+    vec2 h = texture(shadow, uv + o).rg;
+    float soft = 0.03 + h.y * 0.034 + dist * 0.0025;
+    sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x - h.x);
+  }
+  sun *= 0.2;
+
+  float ndl = max(dot(N, keyDir), 0.0);
+  float ndl0 = max(dot(N0, keyDir), 0.0);
+  // Sand scatters inside itself, which lifts light at grazing angles.
+  float lambert = mix(ndl, sqrt(ndl * max(ndl0, 0.02)), 0.35);
+  // At night the open sand beyond your dune sinks back. Squaring darkens the flats
+  // far more than slopes that face the moon, so the dunes keep their shape, and
+  // a little extra on the near dune lifts its edge off the valley behind.
+  float sunk = dayPhase * smoothstep(12.0, 55.0, dist);
+  lambert *= mix(mix(1.0, 1.25, dayPhase), lambert, sunk);
+  // The low sun leaves the rounded top of the long ridge dim, so by day its edge
+  // would melt away. Carry the light up to the ridge line, where the steep side
+  // cuts it off: the edge is where light meets shade, not a line of its own.
+  float ridge = (1.0 - dayPhase) * smoothstep(45.0, 80.0, dist) * (1.0 - smoothstep(260.0, 340.0, dist));
+  if (ridge > 0.0) {
+    float ahead = -p.y;
+    float lean = crestX(ahead + 0.5) - crestX(ahead - 0.5);
+    float beside = (p.x - crestX(ahead)) / sqrt(1.0 + lean * lean);
+    ridge *= smoothstep(-0.3, 1.8, beside) * (1.0 - smoothstep(3.0, 20.0, beside));
+    lambert = mix(lambert, max(lambert, 0.13 + 0.55 * lambert), ridge);
+    sun = mix(sun, max(sun, 0.85), ridge);
+  }
+  float fres = pow(1.0 - max(dot(N0, V), 0.0), 5.0);
+
+  vec3 albedo = mix(vec3(0.45, 0.40, 0.355), vec3(0.43, 0.43, 0.45), dayPhase);
+  albedo *= 1.0 + grain * 0.30 * grainFade;
+  albedo *= 0.92 + 0.16 * noise(p / 23.0);
+
+  vec3 c = albedo * key * lambert * sun;
+
+  // Sky fill, and warm light from the bright side of the sky.
+  vec3 glowFlat = normalize(vec3(glowDir.x, 0.22, glowDir.z));
+  float toGlow = max(dot(N, glowFlat) * 0.5 + 0.5, 0.0);
+  float hollow = 0.62 + 0.38 * smoothstep(-14.0, 6.0, y);
+  c += albedo * fill * (1.0 - 0.3 * sunk) * (0.35 + 0.65 * N.y * N.y) * (0.55 + 0.45 * toGlow) * hollow;
+  c += albedo * bounce * toGlow * toGlow * toGlow * hollow * 1.4;
+
+  // Crests glow where thin sand and drifting grains catch the light from behind.
+  float behind = pow(max(dot(-V, normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0), 3.0) * (1.0 - dayPhase);
+  // Only close by: on far ridges it turns into a drawn line.
+  float crest = smoothstep(0.12, 0.62, s.w) * (1.0 - smoothstep(12.0, 45.0, dist));
+  float clear = smoothstep(-2.6, 0.6, y - sh.x);
+  c += key * (fres * 0.10 * (0.25 + behind) * sun + crest * clear * (0.06 + 0.13 * behind));
+
+  // Glints: rare grains that happen to face you.
+  float glint = step(0.9988, hash21(gd + 377)) * (1.0 - smoothstep(2.0, 11.0, dist));
+  c += key * glint * sun * (0.12 + 0.9 * hash21(gc + 77)) * pow(max(dot(reflect(-keyDir, N0), V) * 0.5 + 0.5, 0.0), 3.0) * 0.9;
+
+  // Sand streaming low over the ground, in long gusty threads.
+  float streamRange = calm * smoothstep(8.0, 40.0, dist) * (1.0 - smoothstep(60.0, 160.0, dist));
+  if (streamRange > 0.0) {
+    vec2 wind = normalize(vec2(-0.86, 0.51));
+    vec2 q = vec2(dot(p, wind), dot(p, vec2(-wind.y, wind.x)));
+    float gust = smoothstep(0.42, 0.85, noise(vec2(q.x * 0.035 - time * 0.22, q.y * 0.07)));
+    float thread = noise(vec2(q.x * 0.10 - time * 1.1, q.y * 0.9)) * noise(vec2(q.x * 0.05 - time * 0.6, q.y * 0.4 + 40.0));
+    float stream = gust * smoothstep(0.15, 0.85, thread) * streamRange;
+    c += (key * (0.03 + 0.10 * sun) + fill * 0.35) * stream * 0.5;
+  }
+
+  // The sand under you falls away into the dark, which frames the view.
+  c *= mix(mix(0.45, 0.95, dayPhase), 1.0, smoothstep(1.4, 13.0, dist));
+
+  // One red slope, far to the right, at night only.
+  if (accent > 0.001) {
+    vec3 redDir = normalize(vec3(0.78, 0.30, 0.55));
+    float red = smoothstep(0.42, 0.80, dot(N0, redDir));
+    float where = 1.0 - smoothstep(accentAt.z * 0.55, accentAt.z, distance(p, accentAt.xy));
+    c += vec3(0.42, 0.030, 0.036) * red * where * accent * smoothstep(-18.0, 55.0, y) * 0.62;
+  }
+
+  outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
+}`;
+
+export function Terrain({ bake }: { bake: Bake }) {
+  const wedges = useMemo(() => Array.from({ length: SECTORS }, (_, i) => wedge(i)), []);
+  const material = useMemo(() => {
+    const [x, z, , r] = config.terrain.stars[0];
+    return new THREE.ShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader,
+      fragmentShader,
+      side: THREE.DoubleSide,
+      uniforms: {
+        ...skyUniforms,
+        surface: { value: bake.surface },
+        shadow: { value: bake.shadow },
+        keyDir: env.keyDir, key: env.key, fill: env.fill, bounce: env.bounce, sunDir: env.sunDir,
+        haze: env.haze, time: env.time, accent: env.accent, dayPhase: env.dayPhase,
+        pixelAngle: { value: 0.001 },
+        accentAt: { value: new THREE.Vector3(x, z, r) },
+      },
+    });
+  }, [bake]);
+  useFrame(({ gl, camera }) => {
+    const fov = THREE.MathUtils.degToRad((camera as THREE.PerspectiveCamera).fov);
+    material.uniforms.pixelAngle.value = (2 * Math.tan(fov / 2)) / gl.domElement.height;
+  });
+  return (
+    <>
+      {wedges.map((g, i) => (
+        <mesh key={i} geometry={g} material={material} />
+      ))}
+    </>
+  );
+}
+
