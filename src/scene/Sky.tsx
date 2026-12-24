@@ -157,6 +157,9 @@ vec2 onLens(vec3 d) {
   return v.z < -0.02 ? v.xy / -v.z : vec2(1e3);
 }
 
+/** Sun and moon wait high above for their turn. Only looking up during a strike could catch them there. */
+float onDuty(vec3 dir) { return 1.0 - smoothstep(0.59, 0.65, dir.y); }
+
 void main() {
   vec3 d = normalize(vDir);
   vec2 lens = onLens(d);
@@ -196,6 +199,7 @@ void main() {
   toSun.y *= 1.07;
   float sr = length(toSun);
   float disc = 1.0 - smoothstep(sunRadius - lensPixel, sunRadius + lensPixel, sr);
+  disc *= onDuty(sunDir);
   vec3 sunCol = mix(vec3(3.4, 2.7, 1.55), vec3(2.3, 1.05, 0.16), smoothstep(0.35, 1.0, sr / sunRadius));
   float low = smoothstep(-0.075, 0.0, sunDir.y);
   c = mix(c, sunCol * mix(vec3(0.7, 0.2, 0.08), vec3(1.0), low), disc);
@@ -205,6 +209,7 @@ void main() {
   vec3 sunward = normalize(vec3(-0.56, 0.26, 0.76)); // nearly full, fading at the lower right
   float soft = 1.3 * lensPixel / moonRadius;
   float moon = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.5, mr);
+  moon *= onDuty(moonDir);
   if (moon > 0.0) {
     vec3 mn = vec3(m, sqrt(max(1.0 - mr * mr, 0.0)));
     float facing = dot(mn, sunward);
@@ -221,7 +226,7 @@ void main() {
     c += face * moon;
   }
   float a = mr * moonRadius;
-  float up = smoothstep(0.35, 0.65, dayPhase) * smoothstep(-0.08, 0.03, moonDir.y);
+  float up = smoothstep(0.35, 0.65, dayPhase) * smoothstep(-0.08, 0.03, moonDir.y) * onDuty(moonDir);
   c += vec3(0.30, 0.42, 0.70) * up * (0.12 * exp(-a * 24.0) + 0.05 * exp(-a * 5.5));
 
   // Two mountain lines, barely there.

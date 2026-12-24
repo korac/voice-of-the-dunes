@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
 import { listen, pointer, updateControls } from "../game/controls";
-import { nearness, round } from "../game/round";
+import { debug, nearness, round } from "../game/round";
 import { reducedMotion } from "../state";
 import { groundY } from "../terrain/bake";
 import { noise } from "../terrain/height";
@@ -50,6 +50,10 @@ export function CameraRig() {
       camera.rotation.x += rad(jolt(13.5) * shake * config.shake.degrees);
       camera.rotation.y += rad(jolt(19.5) * shake * config.shake.degrees);
       camera.rotation.z = rad(jolt(25.5) * shake * config.shake.degrees);
+    }
+    if (debug.view) {
+      camera.position.fromArray(debug.view.from);
+      camera.lookAt(...(debug.view.to as [number, number, number]));
     }
     camera.updateMatrixWorld();
     updateControls(camera, dt);

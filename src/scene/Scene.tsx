@@ -5,8 +5,9 @@ import { reducedMotion, type Theme, useStore } from "../state";
 import { createBake } from "../terrain/bake";
 import { height } from "../terrain/height";
 import { pointer } from "../game/controls";
-import { plant, round, step } from "../game/round";
+import { debug, plant, round, stage, step } from "../game/round";
 import { CameraRig } from "./CameraRig";
+import { CreatureBody } from "./CreatureBody";
 import { Device } from "./Device";
 import { Drift } from "./Drift";
 import { Dust } from "./Dust";
@@ -63,14 +64,14 @@ export function Scene() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     env.time.value += dt;
-    step(dt);
+    step(dt * debug.speed);
     updateRidge();
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
   });
 
   useEffect(() => {
-    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl, round, plant, pointer, camera, height } });
+    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl, round, plant, stage, pointer, camera, height, debug } });
   }, [bake, gl, camera]);
 
   return (
@@ -79,6 +80,7 @@ export function Scene() {
       <Terrain bake={bake} />
       <Sky />
       <Device />
+      <CreatureBody />
       <Hands />
       <Drift />
       <Dust />

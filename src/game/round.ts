@@ -1,5 +1,6 @@
 import { config } from "../config";
 import { findPath, type Path } from "./path";
+import { planStrike, type Strike } from "./strike";
 import { pickSpot, resonanceMap, type Point } from "./resonance";
 
 /**
@@ -17,6 +18,7 @@ export type RoundEvent =
 
 const C = config.round;
 const A = config.approach;
+const S = config.strike;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
@@ -26,6 +28,7 @@ export type Creature = {
   length: number;
   ending: Ending;
   path: Path;
+  strike: Strike;
   /** How far along the path its head is, in metres. */
   s: number;
   /** 0 at the surface, 1 gone deep. */
@@ -98,7 +101,8 @@ export function plant(at: Point) {
   round.waitSeconds = mix(least, most, Math.random());
   const path = findPath(at);
   const [x, z] = path.points[0];
-  round.creature = { ...pickCreature(resonance), path, s: 0, deep: 0, x, z, distance: path.length };
+  const kind = pickCreature(resonance);
+  round.creature = { ...kind, path, strike: planStrike(kind, at), s: 0, deep: 0, x, z, distance: path.length };
   enter("wind");
   tell({ type: "plant", at, resonance });
 }
@@ -154,7 +158,23 @@ export function step(dt: number) {
       if (isSilent()) round.pounding = 0;
       else pound(dt);
       approach();
-      if (round.time >= A.seconds + A.silence) enter("result");
+      if (round.time >= A.seconds + A.silence) enter("strike");
       break;
+    case "strike": {
+      const { ending } = round.creature!;
+      if (round.time >= S[ending] + S.after[ending]) enter("result");
+      break;
+    }
   }
+}
+
+/** For development only: slow time down, or jump straight to a chosen strike. */
+export const debug = { speed: 1, view: null as null | { from: number[]; to: number[] } };
+export function stage(length: number, ending: Ending, time = 0, at: Point = { x: 0.5, z: -1.35 }) {
+  round.phase = "probe";
+  plant(at);
+  Object.assign(round.creature!, { length, ending, strike: planStrike({ length, ending }, at) });
+  round.wound = 1;
+  enter("strike");
+  round.time = time;
 }

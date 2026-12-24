@@ -61,6 +61,8 @@ export const config = {
     /** Metres. Better sand calls a bigger one: random ** skew, from dead sand to the best. */
     length: [120, 400],
     skew: [1.5, 0.5],
+    /** Body radius over length. */
+    girth: 0.0275,
     /** From here up it takes the player as well. */
     large: 200,
     /** How many of the large ones come straight up from below. */
@@ -76,6 +78,18 @@ export const config = {
     side: 27,
     dive: 62,
     ridge: { height: 8, width: 11.5 },
+  },
+
+  /** Seconds from the end of the silence. */
+  strike: {
+    /** The head breaks the surface. */
+    breach: 0.75,
+    /** The jaws meet, or the last of it is gone. */
+    swallowed: 3.7,
+    missed: 4.6,
+    below: 4.6,
+    /** From there to the result line. */
+    after: { swallowed: 1.5, missed: 2.2, below: 1.5 },
   },
 
   shake: { degrees: 0.85, metres: 0.05 },
