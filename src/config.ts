@@ -86,7 +86,7 @@ export const config = {
     breach: 0.75,
     /** The jaws meet, or the last of it is gone. */
     swallowed: 3.7,
-    missed: 4.6,
+    missed: 5,
     below: 4.6,
     /** From there to the result line. */
     after: { swallowed: 1.5, missed: 2.2, below: 1.5 },

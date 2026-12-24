@@ -9,6 +9,8 @@ export const ground = {
   marks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
   /** The device: x, z, height above the sand, half width. */
   post: { value: new THREE.Vector4() },
+  /** Hills and holes as wide as the creature: x, z, radius, height. */
+  swells: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
   /** The latest hit: x, z, seconds since, strength. */
   wave: { value: new THREE.Vector4(0, 0, 99, 0) },
 };
@@ -20,8 +22,16 @@ export function mark(x: number, z: number, radius: number, depth: number) {
 }
 export function clearGround() {
   for (const m of ground.marks.value) m.set(0, 0, 0, 0);
+  for (const s of ground.swells.value) s.set(0, 0, 0, 0);
   ground.post.value.set(0, 0, 0, 0);
   ground.wave.value.set(0, 0, 99, 0);
+}
+
+/** How far the swells lift the sand here. The same sum as in the shader. */
+export function swellAt(x: number, z: number) {
+  let h = 0;
+  for (const s of ground.swells.value) if (s.z > 0) h += s.w * Math.exp(-((x - s.x) ** 2 + (z - s.y) ** 2) / (s.z * s.z));
+  return h;
 }
 
 /** Where a ray first meets the sand, or null if it leaves for the sky. */
@@ -40,6 +50,24 @@ export function hitSand(from: THREE.Vector3, dir: THREE.Vector3, far = 60) {
   }
   return null;
 }
+
+/** For the vertex and the fragment shader. Returns height, slope x, slope z. */
+export const swellGLSL = /* glsl */ `
+uniform vec4 swells[4];
+vec3 swellAt(vec2 p) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    vec4 s = swells[i];
+    if (s.z <= 0.0) continue;
+    vec2 q = p - s.xy;
+    float k = dot(q, q) / (s.z * s.z);
+    if (k > 12.0) continue;
+    float h = s.w * exp(-k);
+    sum += vec3(h, -2.0 * h * q / (s.z * s.z));
+  }
+  return sum;
+}
+`;
 
 export const groundGLSL = /* glsl */ `
 uniform vec4 marks[${MARKS}];

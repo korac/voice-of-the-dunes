@@ -6,6 +6,14 @@ import { noiseGLSL } from "../terrain/height";
 export const shader = ({ uniforms, ...rest }: THREE.ShaderMaterialParameters) =>
   new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { ...env, ...uniforms }, ...rest });
 
+/**
+ * The first time a material is drawn, the browser stops to compile it. So everything
+ * is drawn once, far underground, while the title is up, instead of in mid-strike.
+ */
+let frames = 0;
+export const warmingUp = () => frames < 4;
+export const countFrame = () => void frames++;
+
 /** For anything see-through that floats in the air. */
 export const airShader = (parameters: THREE.ShaderMaterialParameters) =>
   shader({ transparent: true, depthWrite: false, ...parameters });

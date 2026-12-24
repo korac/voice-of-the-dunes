@@ -2,6 +2,7 @@ import { useEffect, useMemo } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BlendFunction, BloomEffect, Effect, EffectComposer, EffectPass, KernelSize, RenderPass } from "postprocessing";
 import * as THREE from "three";
+import { darkness } from "../game/round";
 import { env } from "./env";
 
 /** Tone curve, vignette and grain in one pass, so colours stay close to the palette. */
@@ -10,7 +11,7 @@ class FilmEffect extends Effect {
     super(
       "FilmEffect",
       /* glsl */ `
-      uniform float seed;
+      uniform float seed, dark;
       float filmHash(vec2 p) {
         vec3 q = fract(vec3(p.xyx) * 0.1031);
         q += dot(q, q.yzx + 33.33);
@@ -20,6 +21,7 @@ class FilmEffect extends Effect {
         vec3 c = inputColor.rgb;
         vec2 v = (uv - vec2(0.5, 0.54)) * vec2(1.0, 0.86);
         c *= mix(1.0, 0.42, smoothstep(0.28, 0.86, length(v)));
+        c *= 1.0 - dark;
         // Straight up to the shoulder, then rolls off instead of clipping.
         const float shoulder = 0.55;
         vec3 over = max(c - shoulder, 0.0);
@@ -32,7 +34,7 @@ class FilmEffect extends Effect {
         g += n * mix(0.026, 0.012, luma);
         outputColor = vec4(pow(max(g, 0.0), vec3(2.2)), 1.0);
       }`,
-      { blendFunction: BlendFunction.SRC, uniforms: new Map([["seed", new THREE.Uniform(0)]]) },
+      { blendFunction: BlendFunction.SRC, uniforms: new Map([["seed", new THREE.Uniform(0)], ["dark", new THREE.Uniform(0)]]) },
     );
   }
 }
@@ -61,6 +63,7 @@ export function Finish() {
   useFrame((_, delta) => {
     bloom.intensity = env.bloom.value;
     film.uniforms.get("seed")!.value = Math.floor(env.time.value * 24) % 97;
+    film.uniforms.get("dark")!.value = darkness();
     composer.render(delta);
   }, 1);
   return null;

@@ -5,8 +5,8 @@ import { mergeGeometries, toCreasedNormals } from "three/addons/utils/BufferGeom
 import { config } from "../config";
 import { round } from "../game/round";
 import { height } from "../terrain/height";
-import { ground } from "./ground";
-import { shader, solidGLSL } from "./shader";
+import { ground, swellAt } from "./ground";
+import { shader, solidGLSL, warmingUp } from "./shader";
 
 const H = config.device.height;
 /** How far the hammer lifts before it drops. */
@@ -129,13 +129,29 @@ export function Device() {
   useFrame(() => {
     const g = group.current!;
     const d = round.device;
-    g.visible = !!d;
-    if (!d) return;
+    const c = round.creature;
+    const taken = round.phase === "result" || (round.phase === "strike" && c?.ending === "missed" && round.time > config.strike.breach + 0.1);
+    g.visible = (!!d && !taken) || warmingUp();
+    if (!d || taken) {
+      ground.post.value.z = 0;
+      g.position.y = -900;
+      return;
+    }
     // Pushed down into the sand by both hands.
     const sunk = round.phase === "wind" ? THREE.MathUtils.smootherstep(round.time, 0.05, 0.6) : 1;
-    const y = height(d.x, d.z);
+    const y = height(d.x, d.z) + swellAt(d.x, d.z);
     g.position.set(d.x, y + (1 - sunk) * 0.24, d.z);
     g.rotation.set(0.05 + (1 - sunk) * 0.1, d.x * 5, -0.035);
+    if (round.phase === "strike" && c?.ending === "missed") {
+      // The sand runs out from under it and takes it along.
+      const k = THREE.MathUtils.smoothstep(round.time, 0.15, config.strike.breach + 0.1);
+      const { out } = c.strike;
+      const l = Math.hypot(out.x - d.x, out.z - d.z);
+      g.position.x += ((out.x - d.x) / l) * k * k * 3;
+      g.position.z += ((out.z - d.z) / l) * k * k * 3;
+      g.position.y = height(g.position.x, g.position.z) + swellAt(g.position.x, g.position.z) - k * 0.15;
+      g.rotation.x -= k * 1.1;
+    }
     hammer.current!.position.y = round.pounding > 0 ? LIFT * lift(round.pounding) : LIFT * 0.9 * round.wound;
     hammer.current!.rotation.y = round.wound * 2.4;
     ground.post.value.set(d.x, d.z, H + (1 - sunk) * 0.24 + hammer.current!.position.y, 0.086);

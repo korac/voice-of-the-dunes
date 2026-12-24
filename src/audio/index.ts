@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { config } from "../config";
 import { isSilent, nearness, onRound, round } from "../game/round";
 import { env } from "../scene/env";
 import { useStore } from "../state";
@@ -30,12 +31,15 @@ onRound((e) => {
     mixer.placeDevice(e.at.x, height(e.at.x, e.at.z) - groundY - 1, e.at.z);
     mixer.sink();
   }
+  if (e.type === "phase" && e.phase === "probe") mixer.surface();
+  if (e.type === "phase" && e.phase === "strike") cue = 0;
   if (e.type === "beat") mixer.drum(e.strength, round.device!.resonance);
 });
 
 const forward = new THREE.Vector3();
 const from = new THREE.Vector3(0, 0, -1);
 let clicks = 0;
+let cue = 0;
 
 export function updateAudio(camera: THREE.Camera, dt: number) {
   if (!mixer) return;
@@ -52,8 +56,20 @@ export function updateAudio(camera: THREE.Camera, dt: number) {
   if (tight > clicks) mixer.ratchet(round.wound);
   clicks = tight;
 
-  const wind = isSilent() ? 0 : round.phase === "wait" || round.phase === "approach" ? 0.07 : 1;
   const c = round.creature;
+  if (round.phase === "strike" && c) {
+    const S = config.strike;
+    const end = S[c.ending];
+    const below = c.ending === "below";
+    // Each cue once, in order.
+    const cues: [number, () => void][] = [
+      [below ? 0.1 : S.breach - 0.1, () => mixer!.eruption((c.length - 120) / 280, end - (below ? 0.4 : S.breach))],
+      c.ending === "missed" ? [c.strike.dive, () => mixer!.dive()] : [end - 0.2, () => mixer!.swallow()],
+    ];
+    if (cue < cues.length && round.time >= cues[cue][0]) cues[cue++][1]();
+  }
+  const settling = round.phase === "strike" || round.phase === "result";
+  const wind = isSilent() ? 0 : round.phase === "wait" || round.phase === "approach" ? 0.07 : settling ? 0.35 : 1;
   if (c) from.set(c.x, 0, c.z).normalize();
   mixer.update({ dayPhase: env.dayPhase.value, wind, near: nearness(), from }, dt);
 }

@@ -69,6 +69,8 @@ const fresh = (last: Point | null) => {
     /** Seconds since the device started pounding. */
     pounding: 0,
     creature: null as Creature | null,
+    /** Not the first round of this visit. */
+    again: false,
   };
 };
 
@@ -83,7 +85,7 @@ function enter(phase: Phase) {
 /** Leave the title, or start over after a result. */
 export function begin() {
   if (round.phase !== "title" && round.phase !== "result") return;
-  Object.assign(round, fresh(round.spot));
+  Object.assign(round, fresh(round.spot), { again: round.phase === "result" });
   enter("probe");
 }
 
@@ -129,9 +131,30 @@ function approach() {
 /** Nothing moves and nothing sounds: the last seconds before it erupts. */
 export const isSilent = () => round.phase === "approach" && round.time > A.seconds;
 
+const ramp = (from: number, to: number, t: number) => {
+  const k = clamp01((t - from) / (to - from));
+  return k * k * (3 - 2 * k);
+};
+/** How hard the strike shakes the world: the breach, a held breath, then the end. */
+function violence(ending: Ending, t: number) {
+  if (ending === "below") return 0.75 * ramp(0, 1.4, t) * (1 - ramp(S.below, S.below + 0.3, t));
+  const breach = ramp(0, S.breach, t) * (1 - 0.6 * ramp(S.breach + 0.3, S.breach + 1.5, t));
+  if (ending === "missed") return breach * (1 - ramp(S.missed - 1, S.missed + 0.6, t));
+  return Math.max(breach, ramp(S.breach + 2.2, S.swallowed, t) * 0.9) * (1 - ramp(S.swallowed, S.swallowed + 0.3, t));
+}
+
+/** 1 when the player sees nothing: jaws shut, or the cut between two rounds. */
+export function darkness() {
+  const c = round.creature;
+  if (round.phase === "probe" && round.again) return 1 - ramp(0.15, 1.5, round.time);
+  if (!c || c.ending === "missed" || (round.phase !== "strike" && round.phase !== "result")) return 0;
+  return round.phase === "result" ? 1 : ramp(S[c.ending] - 0.24, S[c.ending] - 0.08, round.time);
+}
+
 /** 0 far or gone, 1 right here. Sound, shake and dancing sand all follow it. */
 export function nearness() {
   const c = round.creature;
+  if (c && round.phase === "strike") return violence(c.ending, round.time);
   if (!c || round.phase !== "approach") return 0;
   return clamp01(1 - c.distance / 640) * (1 - c.deep) * clamp01(round.time / 2.5);
 }

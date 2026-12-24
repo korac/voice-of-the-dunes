@@ -15,6 +15,8 @@ import { env, setCycle } from "./env";
 import { updateRidge } from "./ridge";
 import { Finish } from "./Finish";
 import { Hands } from "./Hands";
+import { puffs } from "./particles";
+import { countFrame } from "./shader";
 import { Sky } from "./Sky";
 import { Terrain } from "./Terrain";
 
@@ -68,10 +70,11 @@ export function Scene() {
     updateRidge();
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
+    countFrame();
   });
 
   useEffect(() => {
-    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl, round, plant, stage, pointer, camera, height, debug } });
+    if (import.meta.env.DEV) Object.assign(window, { desert: { bake, env, gl, round, plant, stage, pointer, camera, height, debug, puffs } });
   }, [bake, gl, camera]);
 
   return (

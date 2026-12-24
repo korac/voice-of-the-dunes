@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { noiseGLSL } from "../terrain/height";
 import { env, hazeGLSL, skyGLSL, windGLSL } from "./env";
-import { airShader } from "./shader";
+import { airShader, warmingUp } from "./shader";
 
 /**
  * Sand in the air. The CPU only writes a particle once, when it leaves the
@@ -45,9 +45,9 @@ void main() {
   at.y = max(at.y, start.w);
   vec4 view = viewMatrix * vec4(at, 1.0);
   float size = info.z * pixels / max(-view.z, 0.1);
-  vAlpha = info.w * step(0.0, t) * (1.0 - smoothstep(0.6, 1.0, t / info.y)) * (1.0 - 0.75 * landed) * min(size, 1.0);
+  vAlpha = info.w * step(0.0, t) * (1.0 - smoothstep(0.6, 1.0, t / info.y)) * (1.0 - 0.75 * landed) * min(size, 1.0) * min(1.0, 9.0 / size);
   gl_Position = vAlpha > 0.0 ? projectionMatrix * view : vec4(2.0, 2.0, 2.0, 1.0);
-  gl_PointSize = clamp(size, 1.0, 26.0);
+  gl_PointSize = clamp(size, 1.0, 18.0);
 }`;
 
 const grainFragment = /* glsl */ `
@@ -98,7 +98,7 @@ void main() {
   if (r > 1.0) discard;
   float billow = noise(vUv * 2.1 + vSeed * 91.0 + time * 0.12) * 0.62 + noise(vUv * 5.3 - vSeed * 57.0) * 0.38;
   float body = (1.0 - r) * (1.0 - r);
-  float a = smoothstep(0.10, 0.75, body * (0.45 + 1.25 * billow)) * vAlpha;
+  float a = smoothstep(0.10, 0.75, body * (0.45 + 1.25 * billow)) * vAlpha * mix(1.0, 1.4, dayPhase);
   a *= smoothstep(0.0, vSize * 0.35 + 0.01, vWorld.y - vFloor);
   if (a < 0.003) discard;
   vec3 d = normalize(vWorld - cameraPosition);
@@ -108,7 +108,7 @@ void main() {
   vec3 n = normalize(right * vUv.x + up * vUv.y - d * sqrt(1.0 - r) + (billow - 0.5) * 0.8);
   float lit = 0.30 + 0.70 * smoothstep(-0.5, 0.9, dot(n, keyDir));
   float through = pow(max(dot(d, sunDir), 0.0), 6.0) * (1.0 - dayPhase);
-  vec3 c = vec3(0.45, 0.40, 0.355) * (key * (0.42 * lit + 0.7 * through) + fill * 1.3 + bounce * 1.6);
+  vec3 c = vec3(0.45, 0.40, 0.355) * (key * (0.42 * lit + 0.7 * through) + fill * mix(1.3, 2.6, dayPhase) + bounce * 1.6);
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), a);
 }`;
 
@@ -169,7 +169,7 @@ function pool(count: number, soft: boolean) {
     },
     /** Skips drawing when nothing is in the air. */
     update() {
-      object.visible = env.time.value < newest;
+      object.visible = env.time.value < newest || warmingUp();
     },
     clear() {
       data[2].fill(0);

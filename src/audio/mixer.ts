@@ -28,7 +28,10 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
   });
   limiter.connect(kit.gain(0.5, round));
   round.connect(master);
-  const main = kit.gain(0.72, limiter);
+  // Swallowed: everything outside goes dull and far away.
+  const muffle = kit.filter("lowpass", 20000, 0.3, limiter);
+  const main = kit.gain(0.72, muffle);
+  const inside = kit.gain(0.72, limiter);
   const tail = kit.hollow(3.2, kit.gain(1.5, main));
 
   // Wind. By day a wide, warm rush; at night a thin, cold whistle.
@@ -94,6 +97,23 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
     drum: (strength: number, r: number, at = ctx.currentTime) => sounds.drum(kit, at, strength, r, post, tail),
     ratchet: (t: number, at = ctx.currentTime) => sounds.ratchet(kit, at, t, ratchetOut),
     sink: (at = ctx.currentTime) => sounds.sink(kit, at, post, tail),
+    eruption: (size: number, seconds: number, at = ctx.currentTime) => sounds.eruption(kit, at, size, seconds, bearing, tail),
+    dive: (at = ctx.currentTime) => sounds.dive(kit, at, bearing, tail),
+    /** Jaws shut: muffled, then nothing. */
+    swallow(at = ctx.currentTime) {
+      sounds.swallow(kit, at, inside);
+      muffle.frequency.cancelScheduledValues(at);
+      muffle.frequency.setValueAtTime(9000, at);
+      muffle.frequency.exponentialRampToValueAtTime(140, at + 0.35);
+      main.gain.setTargetAtTime(0, at + 0.3, 0.7);
+    },
+    /** A new round, and air to breathe again. */
+    surface(at = ctx.currentTime) {
+      muffle.frequency.cancelScheduledValues(at);
+      muffle.frequency.setTargetAtTime(20000, at, 0.35);
+      main.gain.cancelScheduledValues(at);
+      main.gain.setTargetAtTime(0.72, at, 0.5);
+    },
     placeDevice(x: number, y: number, z: number) {
       post.positionX.value = x;
       post.positionY.value = y;

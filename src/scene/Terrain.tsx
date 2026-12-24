@@ -5,7 +5,7 @@ import { type Bake, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
 import { heightGLSL, noiseGLSL } from "../terrain/height";
 import { config } from "../config";
 import { hazeGLSL, skyGLSL, windGLSL } from "./env";
-import { ground, groundGLSL } from "./ground";
+import { ground, groundGLSL, swellGLSL } from "./ground";
 import { ridge, ridgeGLSL, ridgeShadowGLSL } from "./ridge";
 import { shader } from "./shader";
 
@@ -59,9 +59,9 @@ function wedge(index: number) {
 
 const vertexShader = /* glsl */ `
 out vec3 vWorld;
-${noiseGLSL}${heightGLSL}${ridgeGLSL}
+${noiseGLSL}${heightGLSL}${ridgeGLSL}${swellGLSL}
 void main() {
-  vWorld = vec3(position.x, terrainHeight(position.xz) + ridgeHeight(position.xz), position.z);
+  vWorld = vec3(position.x, terrainHeight(position.xz) + ridgeHeight(position.xz) + swellAt(position.xz).x, position.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -71,7 +71,7 @@ out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
 uniform float time, accent, dayPhase, pixelAngle;
-${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}${ridgeGLSL}${ridgeShadowGLSL}
+${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}${ridgeGLSL}${ridgeShadowGLSL}${swellGLSL}
 /** Noise and its slope: (dx, dy). */
 vec3 noiseSlope(vec2 p) {
   vec2 i = floor(p);
@@ -124,6 +124,13 @@ void main() {
   g += rippleSlope(p, vec2(-0.5, 0.866), 7.5, 1.1, 0.06 * calm, reach);
   // Where the creature pushes the sand up, wind ripples are gone and it lies in loose heaps.
   vec4 raised = ridgeSurface(p);
+  vec3 swell = swellAt(p);
+  if (swell.x != 0.0) {
+    // Broken sand slides in long tongues down the steep parts.
+    vec2 tongue = vec2(noise(p * 0.9 + time * 0.3), noise(p * 0.9 + 31.0 - time * 0.3)) - 0.5;
+    raised += vec4(swell + vec3(0.0, tongue * length(swell.yz) * 0.9), smoothstep(0.02, 0.5, abs(swell.x)));
+    raised.w = min(raised.w, 1.0);
+  }
   g = mix(g, s.yz, raised.w) + raised.yz;
   // Thin slides running down the steep faces.
   float slide = noise(vec2(dot(p, normalize(vec2(-s.z, s.y) + 1e-4)) * 1.1, dot(p, s.yz) * 0.10));

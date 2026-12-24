@@ -12,6 +12,8 @@ export type Strike = {
   back: Point | null;
   /** Metres along the curve at which the head meets the surface. */
   surface: number;
+  /** Seconds at which it goes back under. */
+  dive: number;
   at: (s: number, out: THREE.Vector3) => THREE.Vector3;
   head: (time: number) => number;
 };
@@ -68,29 +70,31 @@ export function planStrike(c: Pick<Creature, "length" | "ending">, device: Point
   const on = (p: THREE.Vector3, up: number) => p.setY(height(p.x, p.z) + up);
 
   if (c.ending === "missed") {
-    // Up around the device, over, and down again just past the player.
-    const base = spot(l + R * 0.8, 0);
-    const down = spot(l + R * 4.2, R * 6.6);
+    // Up just behind the device, over, and down again off to the side.
+    const near = l + R + 4;
+    const base = spot(near, 0);
+    const down = spot(near + R * 2.6, R * 7.4);
     const ground = on(base.clone(), 0).y;
     const path = through([
       v(base.x, ground - R * 5, base.z), v(base.x, ground, base.z),
-      on(spot(l + R * 1.0, R * 0.7), R * 2.5), on(spot(l + R * 1.9, R * 3.0), R * 3.7).setY(ground + R * 3.9),
-      on(spot(l + R * 3.3, R * 5.4), 0).setY(ground + R * 2.0), on(down.clone(), -R * 0.6), on(spot(l + R * 4.9, R * 7.6), -R * 5),
+      spot(near + R * 0.1, R * 0.5).setY(ground + R * 2.7), spot(near + R * 0.8, R * 3.1).setY(ground + R * 4.9),
+      spot(near + R * 1.8, R * 6.0).setY(ground + R * 3.2), on(down.clone(), -R * 0.6), on(spot(near + R * 2.9, R * 7.7), -R * 5),
     ]);
     const surface = path.rise(ground);
-    return {
-      radius, out: { x: base.x, z: base.z }, back: { x: down.x, z: down.z }, surface, at: path.at,
-      head: track([[0, surface - R * 5], [S.breach, surface - R * 0.2, slowStart], [S.breach + 1.5, surface + R * 7.5, slowEnd], [S.missed, surface + c.length * 1.05, slowStart]]),
-    };
+    const head = track([[0, surface - R * 5], [S.breach, surface - R * 0.2, slowStart], [S.breach + 1.5, surface + R * 8.5, slowEnd], [S.missed, path.length + c.length * 1.02, (t) => Math.pow(t, 1.45)]]);
+    const p = v(0, 0, 0);
+    let dive = S.breach + 0.5;
+    while (dive < S.missed && path.at(head(dive), p).y > height(p.x, p.z)) dive += 0.02;
+    return { radius, out: { x: base.x, z: base.z }, back: { x: down.x, z: down.z }, surface, dive, at: path.at, head };
   }
   if (c.ending === "below") {
     // Straight up, mouth first, around the player.
     const ground = height(0, 0);
-    const path = through([v(0, ground - R * 8, 0), v(0, ground - R * 4, 0), v(0, ground, 0), v(0, ground + R * 3, 0)]);
+    const path = through([v(0, ground - R * 8, 0), v(0, ground - R * 4, 0), v(0, ground, 0), v(0, ground + R * 4, 0)]);
     const surface = path.rise(ground);
     return {
-      radius, out: { x: 0, z: 0 }, back: null, surface, at: path.at,
-      head: track([[0, surface - R * 3], [1.2, surface - R * 1.3], [S.below, surface + R * 0.55, slowEnd]]),
+      radius, out: { x: 0, z: 0 }, back: null, surface, dive: 99, at: path.at,
+      head: track([[0, surface - R * 3], [1.0, surface - R * 0.9], [S.below - 0.7, surface + R * 1.45, slowEnd]]),
     };
   }
   // Rears up out of the dune ahead, hangs there, and comes down on the player.
@@ -109,7 +113,7 @@ export function planStrike(c: Pick<Creature, "length" | "ending">, device: Point
   while (path.at(meet, p).distanceTo(v(0, eye, 0)) < R * 1.05 && meet > 0) meet -= 0.25;
   const hang = surface + (meet - surface) * 0.6;
   return {
-    radius, out: { x: base.x, z: base.z }, back: null, surface, at: path.at,
+    radius, out: { x: base.x, z: base.z }, back: null, surface, dive: 99, at: path.at,
     head: track([[0, surface - R * 5], [S.breach, surface - R * 0.2, slowStart], [S.breach + 1.45, hang, slowEnd], [S.breach + 2.1, hang + R * 0.25], [S.swallowed, meet, slowStart]]),
   };
 }

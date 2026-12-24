@@ -21,7 +21,7 @@ export const ridgeSize = (length: number) => 0.72 + 0.6 * ((length - 120) / 280)
 
 let shown: unknown = null;
 export function updateRidge() {
-  const c = round.phase === "approach" || round.phase === "strike" ? round.creature : null;
+  const c = round.phase === "approach" || round.phase === "strike" || round.phase === "result" ? round.creature : null;
   if (!c) return void ridge.worm.value.set(0, 0, 0, 0);
   if (shown !== c.path) {
     shown = c.path;

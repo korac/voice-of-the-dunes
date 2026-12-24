@@ -67,7 +67,7 @@ export function Hands() {
     hands.forEach((h, i) => {
       const g = refs[i].current!;
       h.at.lerp(target(h), 1 - Math.exp(-(round.fist ? 60 : 13) * Math.min(delta, 0.1)));
-      g.visible = round.phase !== "title";
+      g.visible = round.phase === "probe" || round.phase === "wind";
       g.position.copy(h.at);
       const elbow = g.children[1] as THREE.Mesh;
       const shoulder = new THREE.Vector3(h.side * 0.24, camera.position.y - 0.42, camera.position.z + 0.12).sub(h.at);
