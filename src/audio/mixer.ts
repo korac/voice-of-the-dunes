@@ -6,6 +6,9 @@ export type Hearing = {
   dayPhase: number;
   /** 0 to 1: how much wind is left. */
   wind: number;
+  /** 0 to 1: how close the creature is, and where, as seen from the listener. */
+  near: number;
+  from: { x: number; y: number; z: number };
 };
 
 /** The whole soundscape on one context. */
@@ -52,6 +55,29 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
   post.rolloffFactor = 0.6;
   post.connect(main);
 
+  // The approach: the ground growling, and sand pouring off something huge.
+  const bearing = ctx.createPanner();
+  bearing.panningModel = "equalpower";
+  bearing.rolloffFactor = 0;
+  bearing.connect(main);
+  const rumble = kit.gain(0, bearing);
+  const growl = kit.drive(3, rumble);
+  const deep = kit.filter("lowpass", 70, 0.9, growl);
+  kit.loop("brown", deep, 0.6);
+  const beating = [31, 33.4, 47.5].map((f) => {
+    const o = ctx.createOscillator();
+    o.type = "triangle";
+    o.frequency.value = f;
+    o.connect(kit.gain(0.16, growl));
+    o.start();
+    return o;
+  });
+  const hiss = kit.gain(0, bearing);
+  const grit = kit.filter("bandpass", 2600, 0.45, hiss);
+  kit.loop("white", grit);
+  const pour = kit.filter("bandpass", 900, 0.5, hiss);
+  kit.loop("white", pour, 0.6);
+
   const ratchetOut = kit.gain(2.2, post);
 
   let gust = 0;
@@ -82,6 +108,17 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
       ease(night.gain, h.dayPhase, 0.3);
       ease(bands[1].frequency, 700 + 500 * swell, 0.8);
       ease(bands[3].frequency, 520 + 260 * swell, 0.9);
+      const n = h.near;
+      // Heavy things breathe unevenly.
+      const heave = 0.8 + 0.2 * Math.sin(gust * 2.3) * Math.sin(gust * 0.9 + 1);
+      ease(rumble.gain, Math.pow(n, 1.5) * 1.15 * heave, 0.12);
+      ease(deep.frequency, 60 + 190 * n * n, 0.2);
+      beating.forEach((o, i) => ease(o.frequency, [31, 33.4, 47.5][i] * (1 + 0.45 * n * n), 0.2));
+      ease(hiss.gain, Math.pow(n, 1.9) * 0.75 * heave, 0.12);
+      ease(grit.frequency, 1500 + 3000 * n, 0.3);
+      bearing.positionX.value = h.from.x;
+      bearing.positionY.value = h.from.y;
+      bearing.positionZ.value = h.from.z;
       ease(bands[4].frequency, 980 + 380 * Math.sin(gust * 0.23), 1.2);
     },
   };

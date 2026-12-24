@@ -17,7 +17,7 @@ html, body, #root {
 }
 body[data-phase="title"], body[data-phase="result"] { cursor: pointer; }
 body[data-phase="probe"], body[data-phase="wind"] { cursor: none; }
-p, h1 { margin: 0; }
+p, h1, h2 { margin: 0; }
 :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 .corner {
@@ -53,8 +53,8 @@ p, h1 { margin: 0; }
   text-align: center;
 }
 
-.title, .hint { position: fixed; pointer-events: none; opacity: 0; transition: opacity 0.7s; }
-.title[data-shown="true"], .hint[data-shown="true"] { opacity: 1; }
+.title, .hint, .result { position: fixed; pointer-events: none; opacity: 0; transition: opacity 0.7s; }
+.title[data-shown="true"], .hint[data-shown="true"], .result[data-shown="true"] { opacity: 1; }
 
 .title { inset: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .title h1 {
@@ -70,6 +70,11 @@ p, h1 { margin: 0; }
   text-shadow: 0 0 40px rgb(0 0 0 / 0.5);
 }
 .title p { margin-top: auto; margin-bottom: 9vh; font-size: 20px; letter-spacing: 0.04em; animation: breathe 3.6s ease-in-out infinite; }
+
+.result { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; padding: 0 24px; text-align: center; }
+.result[data-shown="true"] { transition-duration: 1.6s; }
+.result h2 { font-size: clamp(28px, 3.6vw, 64px); font-weight: 300; letter-spacing: 0.02em; line-height: 1.2; text-wrap: balance; text-shadow: 0 0 30px rgb(0 0 0 / 0.6); }
+.result p { font-size: 20px; letter-spacing: 0.04em; opacity: 0.75; text-shadow: 0 0 16px rgb(0 0 0 / 0.7); }
 
 .hint {
   left: 0;

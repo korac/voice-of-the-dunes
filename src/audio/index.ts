@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { onRound, round } from "../game/round";
+import { isSilent, nearness, onRound, round } from "../game/round";
 import { env } from "../scene/env";
 import { useStore } from "../state";
 import { groundY } from "../terrain/bake";
@@ -34,6 +34,7 @@ onRound((e) => {
 });
 
 const forward = new THREE.Vector3();
+const from = new THREE.Vector3(0, 0, -1);
 let clicks = 0;
 
 export function updateAudio(camera: THREE.Camera, dt: number) {
@@ -51,6 +52,8 @@ export function updateAudio(camera: THREE.Camera, dt: number) {
   if (tight > clicks) mixer.ratchet(round.wound);
   clicks = tight;
 
-  const quiet = round.phase === "wait";
-  mixer.update({ dayPhase: env.dayPhase.value, wind: quiet ? 0.07 : 1 }, dt);
+  const wind = isSilent() ? 0 : round.phase === "wait" || round.phase === "approach" ? 0.07 : 1;
+  const c = round.creature;
+  if (c) from.set(c.x, 0, c.z).normalize();
+  mixer.update({ dayPhase: env.dayPhase.value, wind, near: nearness(), from }, dt);
 }

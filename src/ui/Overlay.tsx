@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pointer, start } from "../game/controls";
-import { names } from "../names";
+import { names, resultLine } from "../names";
 import { useStore } from "../state";
 
 /** The ring at the pointer: small on touchable sand, filling while the button is held. */
@@ -56,6 +56,17 @@ function useHint() {
   return hint === wanted ? hint : null;
 }
 
+function Result() {
+  const shown = useStore((s) => s.phase === "result");
+  const result = useStore((s) => s.result);
+  return (
+    <section className="result" data-shown={shown} data-ending={result?.ending}>
+      {result && <h2>{resultLine(result.length, result.ending === "missed")}</h2>}
+      <p>Click to try again</p>
+    </section>
+  );
+}
+
 export function Overlay() {
   const phase = useStore((s) => s.phase);
   const hint = useHint();
@@ -78,6 +89,7 @@ export function Overlay() {
         <p>Click to begin</p>
       </header>
       <p className="hint" data-shown={!!hint} aria-live="polite">{hint && hints[hint]}</p>
+      <Result />
       {(phase === "probe" || phase === "wind") && <Ring />}
     </>
   );

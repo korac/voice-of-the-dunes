@@ -6,6 +6,7 @@ import { heightGLSL, noiseGLSL } from "../terrain/height";
 import { config } from "../config";
 import { hazeGLSL, skyGLSL, windGLSL } from "./env";
 import { ground, groundGLSL } from "./ground";
+import { ridge, ridgeGLSL, ridgeShadowGLSL } from "./ridge";
 import { shader } from "./shader";
 
 const SECTORS = 12;
@@ -58,9 +59,9 @@ function wedge(index: number) {
 
 const vertexShader = /* glsl */ `
 out vec3 vWorld;
-${noiseGLSL}${heightGLSL}
+${noiseGLSL}${heightGLSL}${ridgeGLSL}
 void main() {
-  vWorld = vec3(position.x, terrainHeight(position.xz), position.z);
+  vWorld = vec3(position.x, terrainHeight(position.xz) + ridgeHeight(position.xz), position.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -70,7 +71,7 @@ out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
 uniform float time, accent, dayPhase, pixelAngle;
-${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}
+${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}${ridgeGLSL}${ridgeShadowGLSL}
 /** Noise and its slope: (dx, dy). */
 vec3 noiseSlope(vec2 p) {
   vec2 i = floor(p);
@@ -121,6 +122,9 @@ void main() {
   g += rippleSlope(p, vec2(-0.80, 0.60), 0.15, 1.5, 0.0064 * calm * patchy, reach);
   g += rippleSlope(p, vec2(-0.62, 0.785), 0.95, 1.4, 0.017 * calm * (1.2 - 0.5 * patchy), reach);
   g += rippleSlope(p, vec2(-0.5, 0.866), 7.5, 1.1, 0.06 * calm, reach);
+  // Where the creature pushes the sand up, wind ripples are gone and it lies in loose heaps.
+  vec4 raised = ridgeSurface(p);
+  g = mix(g, s.yz, raised.w) + raised.yz;
   // Thin slides running down the steep faces.
   float slide = noise(vec2(dot(p, normalize(vec2(-s.z, s.y) + 1e-4)) * 1.1, dot(p, s.yz) * 0.10));
   g += (slide - 0.5) * 0.10 * s.yz * (1.0 - calm);
@@ -141,19 +145,20 @@ void main() {
   // Shadow: is this point above the line the light clears?
   // Compared at five points and averaged, which hides the map's texels.
   vec2 sh = texture(shadow, uv).rg;
-  float y = s.x;
+  float y = s.x + raised.x;
   float sun = 0.0;
   for (int i = 0; i < 5; i++) {
     vec2 o = i == 0 ? vec2(0.0) : vec2(i < 3 ? -0.9 : 0.9, i % 2 == 0 ? -0.9 : 0.9) / vec2(2048.0, 1024.0);
     vec2 h = texture(shadow, uv + o).rg;
     float soft = 0.03 + h.y * 0.034 + dist * 0.0025;
-    sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x - h.x);
+    sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x + raised.x - h.x);
   }
   sun *= 0.2;
+  sun *= ridgeShadow(p, y);
   if (dist < 14.0) sun *= postShadow(p, keyDir);
 
   float ndl = max(dot(N, keyDir), 0.0);
-  float ndl0 = max(dot(N0, keyDir), 0.0);
+  float ndl0 = max(dot(raised.w > 0.0 ? N : N0, keyDir), 0.0);
   // Sand scatters inside itself, which lifts light at grazing angles.
   float lambert = mix(ndl, sqrt(ndl * max(ndl0, 0.02)), 0.35);
   // At night the open sand beyond your dune sinks back. Squaring darkens the flats
@@ -179,6 +184,9 @@ void main() {
   albedo *= 1.0 + grain * 0.30 * grainFade;
   albedo *= 0.92 + 0.16 * noise(p / 23.0);
 
+  // Grains pouring down the flanks, paler than the crust they broke through.
+  float pour = noise(vec2(p.x * 0.9 + p.y * 0.7, time * 3.0 - y * 1.6)) * noise(p * 1.3 - time * 0.4);
+  albedo *= 1.0 + raised.w * (0.55 * pour - 0.05);
   vec3 c = albedo * key * lambert * sun;
 
   // Sky fill, and warm light from the bright side of the sky.
@@ -233,7 +241,7 @@ export function Terrain({ bake }: { bake: Bake }) {
       fragmentShader,
       side: THREE.DoubleSide,
       uniforms: {
-        ...ground,
+        ...ground, ...ridge,
         surface: { value: bake.surface },
         shadow: { value: bake.shadow },
         pixelAngle: { value: 0.001 },

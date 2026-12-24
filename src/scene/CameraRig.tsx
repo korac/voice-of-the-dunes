@@ -3,9 +3,10 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
 import { listen, pointer, updateControls } from "../game/controls";
-import { round } from "../game/round";
+import { nearness, round } from "../game/round";
 import { reducedMotion } from "../state";
 import { groundY } from "../terrain/bake";
+import { noise } from "../terrain/height";
 import { updateAudio } from "../audio";
 
 const C = config.camera;
@@ -39,6 +40,17 @@ export function CameraRig() {
     const breath = reducedMotion() ? 0 : Math.sin((clock.elapsedTime / C.breathPeriod) * Math.PI * 2);
     camera.position.set(0, groundY + C.eyeHeight + breath * C.breathHeight, 0).add(l.lean);
     camera.rotation.set(rad(C.restPitch + l.pitch + breath * C.breathPitch), rad(l.yaw), 0, "YXZ");
+    const shake = reducedMotion() ? 0 : Math.pow(nearness(), 2.2);
+    if (shake > 0.001) {
+      // Two layers of smooth noise: the ground rolling, and a finer rattle on top.
+      const t = clock.elapsedTime;
+      const jolt = (n: number) => (noise(t * 7, n) - 0.5) * 1.3 + (noise(t * 23, n + 40) - 0.5) * 0.7;
+      camera.position.x += jolt(1.5) * shake * config.shake.metres;
+      camera.position.y += jolt(7.5) * shake * config.shake.metres;
+      camera.rotation.x += rad(jolt(13.5) * shake * config.shake.degrees);
+      camera.rotation.y += rad(jolt(19.5) * shake * config.shake.degrees);
+      camera.rotation.z = rad(jolt(25.5) * shake * config.shake.degrees);
+    }
     camera.updateMatrixWorld();
     updateControls(camera, dt);
     updateAudio(camera, dt);

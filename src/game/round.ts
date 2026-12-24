@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { findPath, type Path } from "./path";
 import { pickSpot, resonanceMap, type Point } from "./resonance";
 
 /**
@@ -15,7 +16,32 @@ export type RoundEvent =
   | { type: "beat"; strength: number };
 
 const C = config.round;
+const A = config.approach;
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+export type Ending = "swallowed" | "missed" | "below";
+
+export type Creature = {
+  length: number;
+  ending: Ending;
+  path: Path;
+  /** How far along the path its head is, in metres. */
+  s: number;
+  /** 0 at the surface, 1 gone deep. */
+  deep: number;
+  x: number;
+  z: number;
+  /** To the device, in metres. */
+  distance: number;
+};
+
+/** Size decides the ending; there is no other dice roll, only how a large one strikes. */
+export function pickCreature(resonance: number, random = Math.random): { length: number; ending: Ending } {
+  const { length, skew, large, below } = config.creature;
+  const size = Math.round(mix(length[0], length[1], Math.pow(random(), mix(skew[0], skew[1], resonance))));
+  return { length: size, ending: size < large ? "missed" : random() < below ? "below" : "swallowed" };
+}
 
 const listeners = new Set<(e: RoundEvent) => void>();
 export const onRound = (listener: (e: RoundEvent) => void) => {
@@ -39,6 +65,7 @@ const fresh = (last: Point | null) => {
     sinceStrike: 10,
     /** Seconds since the device started pounding. */
     pounding: 0,
+    creature: null as Creature | null,
   };
 };
 
@@ -69,6 +96,9 @@ export function plant(at: Point) {
   round.device = { ...at, resonance };
   const [least, most] = [0, 1].map((i) => mix(C.waitPoor[i], C.waitGood[i], resonance));
   round.waitSeconds = mix(least, most, Math.random());
+  const path = findPath(at);
+  const [x, z] = path.points[0];
+  round.creature = { ...pickCreature(resonance), path, s: 0, deep: 0, x, z, distance: path.length };
   enter("wind");
   tell({ type: "plant", at, resonance });
 }
@@ -80,6 +110,26 @@ function pound(dt: number) {
   for (const [at, strength] of hits) {
     if (Math.floor((before - at) / bar) < Math.floor((round.pounding - at) / bar)) tell({ type: "beat", strength });
   }
+}
+
+/** The ridge gathers speed on its way in, then dives and is gone. */
+function approach() {
+  const c = round.creature!;
+  const t = clamp01(round.time / A.seconds);
+  c.s = (c.path.length - A.dive) * (0.45 * t + 0.55 * t * t);
+  c.deep = clamp01((round.time - A.seconds + 1.3) / 1.3);
+  [c.x, c.z] = c.path.at(c.s);
+  c.distance = Math.hypot(c.x - round.device!.x, c.z - round.device!.z);
+}
+
+/** Nothing moves and nothing sounds: the last seconds before it erupts. */
+export const isSilent = () => round.phase === "approach" && round.time > A.seconds;
+
+/** 0 far or gone, 1 right here. Sound, shake and dancing sand all follow it. */
+export function nearness() {
+  const c = round.creature;
+  if (!c || round.phase !== "approach") return 0;
+  return clamp01(1 - c.distance / 640) * (1 - c.deep) * clamp01(round.time / 2.5);
 }
 
 export function step(dt: number) {
@@ -98,6 +148,13 @@ export function step(dt: number) {
       break;
     case "wait":
       pound(dt);
+      if (round.time >= round.waitSeconds) enter("approach");
+      break;
+    case "approach":
+      if (isSilent()) round.pounding = 0;
+      else pound(dt);
+      approach();
+      if (round.time >= A.seconds + A.silence) enter("result");
       break;
   }
 }

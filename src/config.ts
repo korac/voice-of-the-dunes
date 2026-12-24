@@ -57,6 +57,29 @@ export const config = {
     ],
   },
 
+  creature: {
+    /** Metres. Better sand calls a bigger one: random ** skew, from dead sand to the best. */
+    length: [120, 400],
+    skew: [1.5, 0.5],
+    /** From here up it takes the player as well. */
+    large: 200,
+    /** How many of the large ones come straight up from below. */
+    below: 0.0625,
+  },
+
+  approach: {
+    /** From the first sight of the ridge until it dives, then the silence. */
+    seconds: 14,
+    silence: 2,
+    from: [330, 620],
+    /** How far to either side it can appear, and how far out it dives. */
+    side: 27,
+    dive: 62,
+    ridge: { height: 8, width: 11.5 },
+  },
+
+  shake: { degrees: 0.85, metres: 0.05 },
+
   /** Angles: azimuth 0 is straight ahead and grows to the right. */
   light: {
     // Where the discs are drawn. Both only ever travel down: in from `above`,
