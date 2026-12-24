@@ -26,12 +26,12 @@ function heave(t: number) {
   const wide = back ? 1.7 : 1.05;
   const open = ramp(t, back ? 0.1 : S.breach - 0.12, S.breach + 0.3);
   // What is left slumps back in.
-  const slump = 1 - 0.75 * ramp(t, S.missed - 1, S.missed + S.after.missed);
+  const slump = 1 - 0.88 * ramp(t, S.missed - 1, S.missed + S.after.missed);
   hill.set(out.x, out.z, R * 1.75, R * 0.42 * ramp(t, 0, S.breach) * slump);
   hole.set(out.x, out.z, R * wide, -R * 0.75 * open * slump);
   if (back) {
     const again = ramp(t, strike.dive - 0.15, strike.dive + 0.35);
-    hill2.set(back.x, back.z, R * 1.9, R * 0.45 * again);
+    hill2.set(back.x, back.z, R * 1.9, R * 0.45 * again * slump);
     hole2.set(back.x, back.z, R * 1.05, -R * 0.8 * again * slump);
   }
 }

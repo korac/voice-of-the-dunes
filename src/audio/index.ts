@@ -20,6 +20,14 @@ export function unlockAudio() {
   if (ctx instanceof AudioContext && ctx.state === "suspended") void ctx.resume();
 }
 
+/** The sound for a recording, mute or not. */
+let recording: MediaStreamAudioDestinationNode | null = null;
+export function clipSound() {
+  if (!mixer || !(mixer.ctx instanceof AudioContext)) return null;
+  if (!recording) mixer.full.connect((recording = mixer.ctx.createMediaStreamDestination()));
+  return recording.stream.getAudioTracks()[0];
+}
+
 useStore.subscribe((s, before) => {
   if (mixer && s.muted !== before.muted) mixer.master.gain.setTargetAtTime(s.muted ? 0 : 1, mixer.ctx.currentTime, 0.03);
 });

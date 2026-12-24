@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import { type Bake, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
+import { type Bake, groundY, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
 import { heightGLSL, noiseGLSL } from "../terrain/height";
 import { config } from "../config";
 import { hazeGLSL, skyGLSL, windGLSL } from "./env";
@@ -11,12 +11,12 @@ import { shader } from "./shader";
 
 const SECTORS = 12;
 const ARC = (240 * Math.PI) / 180; // widest look, plus half of a wide screen
-const COLUMNS = 96;
+const COLUMNS = 80;
 /** Rings of vertices: [radius, rows from the previous radius]. Most go where crests are seen against the sky. */
 const RINGS = [
-  [8, 110],
-  [900, 520],
-  [R_MAX, 90],
+  [8, 90],
+  [900, 340],
+  [R_MAX, 60],
 ] as const;
 const radii = [R_MIN as number];
 for (const [to, rows] of RINGS) {
@@ -59,9 +59,11 @@ function wedge(index: number) {
 
 const vertexShader = /* glsl */ `
 out vec3 vWorld;
-${noiseGLSL}${heightGLSL}${ridgeGLSL}${swellGLSL}
+uniform sampler2D surface;
+${noiseGLSL}${polarGLSL}${ridgeGLSL}${swellGLSL}
 void main() {
-  vWorld = vec3(position.x, terrainHeight(position.xz) + ridgeHeight(position.xz) + swellAt(position.xz).x, position.z);
+  float sand = textureLod(surface, toPolar(position.xz), 0.0).r + ${groundY.toFixed(6)};
+  vWorld = vec3(position.x, sand + ridgeHeight(position.xz) + swellAt(position.xz).x, position.z);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -128,7 +130,10 @@ void main() {
   if (swell.x != 0.0) {
     // Broken sand slides in long tongues down the steep parts.
     vec2 tongue = vec2(noise(p * 0.9 + time * 0.3), noise(p * 0.9 + 31.0 - time * 0.3)) - 0.5;
-    raised += vec4(swell + vec3(0.0, tongue * length(swell.yz) * 0.9), smoothstep(0.02, 0.5, abs(swell.x)));
+    // Up close it lies in clods and dents, not in a smooth sheet.
+    vec2 clods = (noiseSlope(p * 2.6 + 9.0).yz * 0.30 + noiseSlope(p * 7.3 + 4.0).yz * 0.16) * (1.0 - smoothstep(6.0, 40.0, dist));
+    float broken = smoothstep(0.02, 0.5, abs(swell.x));
+    raised += vec4(swell + vec3(0.0, tongue * length(swell.yz) * 0.9 + clods * broken), broken);
     raised.w = min(raised.w, 1.0);
   }
   g = mix(g, s.yz, raised.w) + raised.yz;
@@ -153,12 +158,15 @@ void main() {
   // Compared at five points and averaged, which hides the map's texels.
   vec2 sh = texture(shadow, uv).rg;
   float y = s.x + raised.x;
+  // What blocks the light may have sunk or risen too.
+  float lift = raised.x;
+  if (raised.w > 0.0) lift -= swellAt(p + normalize(keyDir.xz) * sh.y).x;
   float sun = 0.0;
   for (int i = 0; i < 5; i++) {
     vec2 o = i == 0 ? vec2(0.0) : vec2(i < 3 ? -0.9 : 0.9, i % 2 == 0 ? -0.9 : 0.9) / vec2(2048.0, 1024.0);
     vec2 h = texture(shadow, uv + o).rg;
     float soft = 0.03 + h.y * 0.034 + dist * 0.0025;
-    sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x + raised.x - h.x);
+    sun += smoothstep(-soft * 0.5, soft, texture(surface, uv + o).x + lift - h.x);
   }
   sun *= 0.2;
   sun *= ridgeShadow(p, y);

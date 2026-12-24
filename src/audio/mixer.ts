@@ -87,7 +87,10 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
   const ease = (p: AudioParam, v: number, seconds: number) => p.setTargetAtTime(v, ctx.currentTime, seconds);
 
   return {
-    ctx, kit, master, main, tail,
+    ctx,
+    /** Everything you would hear, whether muted or not. */
+    full: round,
+    kit, master, main, tail,
     fist: (r: number, pan: number, at = ctx.currentTime) => {
       const side = ctx.createStereoPanner();
       side.pan.value = pan;

@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@fontsource-variable/jost": "^5.3.1",
-    "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "postprocessing": "^6.39.6",
     "react": "~19.3",
@@ -19,6 +18,7 @@
     "zustand": "^5.1.1"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",

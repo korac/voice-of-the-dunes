@@ -1,0 +1,16 @@
+# The desert does not forgive
+
+A short browser game. Knock on the sand, plant the thumper, wait.
+
+```
+npm install
+npm run dev      # http://localhost:5173
+npm run build    # into dist/, any static host will do
+```
+
+Link previews need a full address for their image. On Vercel that works by itself; elsewhere build with `SITE_URL=https://your.site npm run build`.
+
+- Every name the player sees is in `src/names.ts`, every number worth tuning in `src/config.ts`.
+- A round is a small state machine in `src/game/round.ts`; picture, camera and sound all read from it.
+- `public/eruption.mp4` (phones) and `public/preview.jpg` (link previews) are recorded from the game.
+- Sources and licences: `CREDITS.md`.

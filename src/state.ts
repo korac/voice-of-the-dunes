@@ -14,7 +14,7 @@ const saved = (): Theme => {
 
 export type Result = { length: number; ending: Ending };
 
-type State = { theme: Theme; muted: boolean; phase: Phase; strikes: number; result: Result | null; toggleTheme: () => void; toggleMute: () => void };
+type State = { theme: Theme; muted: boolean; phase: Phase; strikes: number; result: Result | null; clip: Blob | null; toggleTheme: () => void; toggleMute: () => void };
 
 /** Only what the page itself shows. Everything that changes per frame lives in `round`. */
 export const useStore = create<State>((set, get) => ({
@@ -24,6 +24,8 @@ export const useStore = create<State>((set, get) => ({
   /** Fist strikes this round. */
   strikes: 0,
   result: null,
+  /** The end of the last round, once recorded. */
+  clip: null,
   toggleTheme: () => {
     const theme = get().theme === "light" ? "dark" : "light";
     try {

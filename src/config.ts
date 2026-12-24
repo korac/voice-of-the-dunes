@@ -23,6 +23,8 @@ export const config = {
   quality: {
     maxPixelRatio: 1.5,
     minPixelRatio: 0.75,
+    /** Lower the resolution when a second passes with fewer frames than this. */
+    slowFps: 50,
   },
 
   /** The sand you can touch: an arc around your knees. */

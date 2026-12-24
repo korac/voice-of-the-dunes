@@ -4,6 +4,7 @@ import { config } from "../config";
 import { reducedMotion, type Theme, useStore } from "../state";
 import { createBake } from "../terrain/bake";
 import { height } from "../terrain/height";
+import { updateClip } from "../game/clip";
 import { pointer } from "../game/controls";
 import { debug, plant, round, stage, step } from "../game/round";
 import { CameraRig } from "./CameraRig";
@@ -17,6 +18,7 @@ import { Finish } from "./Finish";
 import { Hands } from "./Hands";
 import { puffs } from "./particles";
 import { countFrame } from "./shader";
+import { Quality } from "./Quality";
 import { Sky } from "./Sky";
 import { Terrain } from "./Terrain";
 
@@ -71,6 +73,7 @@ export function Scene() {
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
     countFrame();
+    updateClip(gl.domElement);
   });
 
   useEffect(() => {
@@ -88,6 +91,7 @@ export function Scene() {
       <Drift />
       <Dust />
       <Finish />
+      <Quality />
     </>
   );
 }

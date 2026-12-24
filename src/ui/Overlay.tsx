@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { pointer, start } from "../game/controls";
+import { saveClip } from "../game/clip";
 import { names, resultLine } from "../names";
 import { useStore } from "../state";
 
@@ -56,12 +57,21 @@ function useHint() {
   return hint === wanted ? hint : null;
 }
 
+const shareLink = (line: string) =>
+  `https://x.com/intent/post?${new URLSearchParams({ text: line, url: window.location.origin + window.location.pathname })}`;
+
 function Result() {
   const shown = useStore((s) => s.phase === "result");
   const result = useStore((s) => s.result);
+  const clip = useStore((s) => s.clip);
+  const line = result ? resultLine(result.length, result.ending === "missed") : "";
   return (
     <section className="result" data-shown={shown} data-ending={result?.ending}>
-      {result && <h2>{resultLine(result.length, result.ending === "missed")}</h2>}
+      <h2>{line}</h2>
+      <div className="actions" inert={!shown}>
+        <a href={shareLink(line)} target="_blank" rel="noopener">Share on X</a>
+        {clip && <button type="button" onClick={() => saveClip(clip, line)}>Save clip</button>}
+      </div>
       <p>Click to try again</p>
     </section>
   );
@@ -76,7 +86,7 @@ export function Overlay() {
   }, [phase]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if ((e.key === "Enter" || e.key === " ") && !(e.target instanceof HTMLButtonElement)) start();
+      if ((e.key === "Enter" || e.key === " ") && !(e.target instanceof Element && e.target.closest("a, button"))) start();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
