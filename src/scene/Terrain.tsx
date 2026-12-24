@@ -3,8 +3,9 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { type Bake, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
 import { heightGLSL, noiseGLSL } from "../terrain/height";
-import { env, hazeGLSL, skyGLSL, skyUniforms } from "./env";
 import { config } from "../config";
+import { hazeGLSL, skyGLSL, windGLSL } from "./env";
+import { shader } from "./shader";
 
 const SECTORS = 12;
 const ARC = (240 * Math.PI) / 180; // widest look, plus half of a wide screen
@@ -68,8 +69,7 @@ out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
 uniform float time, accent, dayPhase, pixelAngle;
-${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}
-
+${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}
 /** Noise and its slope: (dx, dy). */
 vec3 noiseSlope(vec2 p) {
   vec2 i = floor(p);
@@ -199,7 +199,7 @@ void main() {
   // Sand streaming low over the ground, in long gusty threads.
   float streamRange = calm * smoothstep(8.0, 40.0, dist) * (1.0 - smoothstep(60.0, 160.0, dist));
   if (streamRange > 0.0) {
-    vec2 wind = normalize(vec2(-0.86, 0.51));
+    vec2 wind = normalize(WIND.xz);
     vec2 q = vec2(dot(p, wind), dot(p, vec2(-wind.y, wind.x)));
     float gust = smoothstep(0.42, 0.85, noise(vec2(q.x * 0.035 - time * 0.22, q.y * 0.07)));
     float thread = noise(vec2(q.x * 0.10 - time * 1.1, q.y * 0.9)) * noise(vec2(q.x * 0.05 - time * 0.6, q.y * 0.4 + 40.0));
@@ -225,17 +225,13 @@ export function Terrain({ bake }: { bake: Bake }) {
   const wedges = useMemo(() => Array.from({ length: SECTORS }, (_, i) => wedge(i)), []);
   const material = useMemo(() => {
     const [x, z, , r] = config.terrain.stars[0];
-    return new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
+    return shader({
       vertexShader,
       fragmentShader,
       side: THREE.DoubleSide,
       uniforms: {
-        ...skyUniforms,
         surface: { value: bake.surface },
         shadow: { value: bake.shadow },
-        keyDir: env.keyDir, key: env.key, fill: env.fill, bounce: env.bounce, sunDir: env.sunDir,
-        haze: env.haze, time: env.time, accent: env.accent, dayPhase: env.dayPhase,
         pixelAngle: { value: 0.001 },
         accentAt: { value: new THREE.Vector3(x, z, r) },
       },

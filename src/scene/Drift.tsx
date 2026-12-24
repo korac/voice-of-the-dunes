@@ -1,9 +1,8 @@
 import { useMemo } from "react";
 import * as THREE from "three";
 import { crestX, height, noiseGLSL } from "../terrain/height";
-import { env, hazeGLSL, skyGLSL, skyUniforms } from "./env";
-
-const WIND = new THREE.Vector3(-0.86, 0, 0.51);
+import { hazeGLSL, skyGLSL, WIND, windGLSL } from "./env";
+import { airShader } from "./shader";
 
 const seeded = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -27,9 +26,9 @@ function nearestCrest(x: number, z: number, reach: number) {
 }
 
 const shared = /* glsl */ `
-uniform float time;
+${windGLSL}uniform float time;
 float gustAt(vec2 p) {
-  float g = noise(vec2(dot(p, vec2(-0.86, 0.51)) * 0.018 - time * 0.16, dot(p, vec2(0.51, 0.86)) * 0.022));
+  float g = noise(vec2(dot(p, WIND.xz) * 0.018 - time * 0.16, dot(p, vec2(0.51, 0.86)) * 0.022));
   return smoothstep(0.34, 0.78, g);
 }
 `;
@@ -46,15 +45,13 @@ void main() {
   float dist = length(origin.xz);
   float life = fract(time * mix(0.10, 0.19, seed.x) + seed.y);
   float size = mix(0.6, 1.6, seed.z) * (0.9 + dist * 0.022);
-  float travel = life * size * 6.5;
-  vec3 wind = vec3(-0.86, 0.0, 0.51);
-  vec3 at = origin + wind * travel;
+  vec3 at = origin + WIND * life * size * 6.5;
   // Lifts off the brink, then sinks into the lee.
   at.y += size * (0.10 + 0.75 * life - 0.95 * life * life);
-  vec3 across = normalize(cross(at - cameraPosition, wind));
+  vec3 across = normalize(cross(at - cameraPosition, WIND));
   if (across.y < 0.0) across = -across;
   float grow = 0.35 + 1.1 * sqrt(life);
-  vWorld = at + wind * position.x * size * 4.6 * grow + across * position.y * size * 0.85 * grow;
+  vWorld = at + WIND * position.x * size * 4.6 * grow + across * position.y * size * 0.85 * grow;
   vUv = position.xy + 0.5;
   vSeed = seed.w * 40.0;
   vAlpha = smoothstep(0.0, 0.12, life) * pow(1.0 - life, 1.4) * gustAt(origin.xz);
@@ -91,8 +88,7 @@ uniform float pixelRatio;
 ${noiseGLSL}${shared}
 void main() {
   float life = fract(time * mix(0.35, 0.8, seed.x) + seed.y);
-  vec3 wind = vec3(-0.86, 0.0, 0.51);
-  vec3 at = origin + wind * life * mix(0.7, 2.6, seed.z);
+  vec3 at = origin + WIND * life * mix(0.7, 2.6, seed.z);
   at += vec3(0.51, 0.0, 0.86) * (seed.w - 0.5) * life * 0.7;
   at.y += (life - life * life) * mix(0.15, 1.1, seed.w * seed.w) - life * life * 0.5 * seed.x;
   vec4 view = viewMatrix * vec4(at, 1.0);
@@ -136,19 +132,7 @@ export function Drift() {
     g.setAttribute("origin", new THREE.InstancedBufferAttribute(origin, 3));
     g.setAttribute("seed", new THREE.InstancedBufferAttribute(seed, 4));
     g.instanceCount = PLUMES;
-    const m = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: plumeVertex,
-      fragmentShader: plumeFragment,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      uniforms: {
-        ...skyUniforms, haze: env.haze, time: env.time, key: env.key, fill: env.fill,
-        sunDir: env.sunDir, moonDir: env.moonDir, dayPhase: env.dayPhase,
-      },
-    });
-    return new THREE.Mesh(g, m);
+    return new THREE.Mesh(g, airShader({ vertexShader: plumeVertex, fragmentShader: plumeFragment, side: THREE.DoubleSide }));
   }, []);
 
   const grains = useMemo(() => {
@@ -165,14 +149,7 @@ export function Drift() {
     g.setAttribute("position", new THREE.BufferAttribute(origin, 3));
     g.setAttribute("origin", new THREE.BufferAttribute(origin, 3));
     g.setAttribute("seed", new THREE.BufferAttribute(seed, 4));
-    const m = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: grainVertex,
-      fragmentShader: grainFragment,
-      transparent: true,
-      depthWrite: false,
-      uniforms: { time: env.time, key: env.key, fill: env.fill, pixelRatio: { value: 1 } },
-    });
+    const m = airShader({ vertexShader: grainVertex, fragmentShader: grainFragment, uniforms: { pixelRatio: { value: 1 } } });
     const points = new THREE.Points(g, m);
     points.onBeforeRender = (gl) => {
       m.uniforms.pixelRatio.value = gl.getPixelRatio();

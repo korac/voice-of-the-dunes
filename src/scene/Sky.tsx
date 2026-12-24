@@ -2,7 +2,8 @@ import { useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { noiseGLSL } from "../terrain/height";
-import { env, skyGLSL, skyUniforms } from "./env";
+import { skyGLSL } from "./env";
+import { shader } from "./shader";
 
 const vertexShader = /* glsl */ `
 out vec3 vDir;
@@ -236,22 +237,7 @@ void main() {
 
 export function Sky() {
   const mesh = useRef<THREE.Mesh>(null);
-  const material = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        glslVersion: THREE.GLSL3,
-        vertexShader,
-        fragmentShader,
-        side: THREE.BackSide,
-        depthWrite: false,
-        uniforms: {
-          ...skyUniforms,
-          sunDir: env.sunDir, moonDir: env.moonDir, sunRadius: env.sunRadius, moonRadius: env.moonRadius,
-          stars: env.stars, time: env.time, dayPhase: env.dayPhase,
-        },
-      }),
-    [],
-  );
+  const material = useMemo(() => shader({ vertexShader, fragmentShader, side: THREE.BackSide, depthWrite: false }), []);
   useFrame(({ camera }) => {
     mesh.current?.position.copy(camera.position);
   });

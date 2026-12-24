@@ -61,16 +61,12 @@ const looks: Look[] = [
 ];
 
 const colorKeys = ["skyHigh", "skyLow", "glow", "key", "fill", "bounce"] as const;
-const numberKeys = [
-  "glowAmount", "keyAmount", "fillAmount", "bounceAmount", "haze", "stars", "accent", "bloom",
-] as const;
+/** Copied straight into the uniform of the same name. */
+const numberKeys = ["glowAmount", "haze", "stars", "accent", "bloom"] as const;
 
 const parsed = looks.map((l) => ({
   ...l,
-  colors: Object.fromEntries(colorKeys.map((k) => [k, new THREE.Color(l[k])])) as Record<
-    (typeof colorKeys)[number],
-    THREE.Color
-  >,
+  colors: Object.fromEntries(colorKeys.map((k) => [k, new THREE.Color(l[k])])) as Record<(typeof colorKeys)[number], THREE.Color>,
 }));
 
 const color = () => ({ value: new THREE.Color() });
@@ -112,19 +108,9 @@ export function setCycle(cycle: number) {
   const a = parsed[i];
   const b = parsed[i + 1];
   const t = clamp((phase - a.at) / (b.at - a.at), 0, 1);
-  const n = Object.fromEntries(numberKeys.map((k) => [k, lerp(a[k], b[k], t)])) as Record<
-    (typeof numberKeys)[number],
-    number
-  >;
   for (const k of colorKeys) env[k].value.lerpColors(a.colors[k], b.colors[k], t);
-  env.key.value.multiplyScalar(n.keyAmount);
-  env.fill.value.multiplyScalar(n.fillAmount);
-  env.bounce.value.multiplyScalar(n.bounceAmount);
-  env.glowAmount.value = n.glowAmount;
-  env.haze.value = n.haze;
-  env.stars.value = n.stars;
-  env.accent.value = n.accent;
-  env.bloom.value = n.bloom;
+  for (const k of ["key", "fill", "bounce"] as const) env[k].value.multiplyScalar(lerp(a[`${k}Amount`], b[`${k}Amount`], t));
+  for (const k of numberKeys) env[k].value = lerp(a[k], b[k], t);
 
   // One light leaves in the first half, the other arrives in the second.
   const leaving = smoothstep(u, 0, 0.5);
@@ -148,6 +134,10 @@ export function setCycle(cycle: number) {
   );
 }
 
+/** Which way the wind carries sand, on the ground. */
+export const WIND = new THREE.Vector3(-0.86, 0, 0.51);
+export const windGLSL = "const vec3 WIND = vec3(-0.86, 0.0, 0.51);\n";
+
 /** Sky without discs or stars. The haze uses it too, so distance melts into sky. */
 export const skyGLSL = /* glsl */ `
 uniform vec3 skyHigh, skyLow, glow, glowDir;
@@ -164,10 +154,6 @@ vec3 skyColor(vec3 d) {
   return c * (1.0 - 0.18 * smoothstep(0.25, 0.9, up));
 }
 `;
-
-export const skyUniforms = {
-  skyHigh: env.skyHigh, skyLow: env.skyLow, glow: env.glow, glowDir: env.glowDir, glowAmount: env.glowAmount,
-};
 
 /** Haze thickens with distance and pools in the low ground between dunes. */
 export const hazeGLSL = /* glsl */ `
