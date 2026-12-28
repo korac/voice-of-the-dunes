@@ -11,9 +11,14 @@ export const ground = {
   post: { value: new THREE.Vector4() },
   /** Hills and holes as wide as the creature: x, z, radius, height. */
   swells: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+  /** 0 to 1: the sand shakes until it flows, and lies in pillows. */
+  boil: { value: 0 },
   /** The latest hit: x, z, seconds since, strength. */
   wave: { value: new THREE.Vector4(0, 0, 99, 0) },
 };
+
+/** The baked height of the bare sand, once there is one. */
+export const surface = { value: null as THREE.Texture | null };
 
 let next = 0;
 export function mark(x: number, z: number, radius: number, depth: number) {
@@ -72,6 +77,7 @@ vec3 swellAt(vec2 p) {
 export const groundGLSL = /* glsl */ `
 uniform vec4 marks[${MARKS}];
 uniform vec4 post, wave;
+uniform float boil;
 /** Slope added by dents and by the ring running out from the device. */
 vec2 markSlope(vec2 p) {
   vec2 g = vec2(0.0);

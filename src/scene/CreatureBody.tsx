@@ -2,58 +2,56 @@ import { useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
-import { round } from "../game/round";
-import { createCreature, creature, poseCreature } from "./creatureModel";
+import { round, strikeTime } from "../game/round";
+import { createCreature, creature, creatureFacing, creatureHead, poseCreature } from "./creatureModel";
 import { ground } from "./ground";
+import { ridge } from "./ridge";
 import { warmingUp } from "./shader";
 
 const S = config.strike;
 const ramp = THREE.MathUtils.smoothstep;
 
-/** The sand bulges, breaks open around the body, and lies in a ring afterwards. */
+/** What it does to the sand around it. */
 function heave(t: number) {
   const { strike, ending } = round.creature!;
-  const { radius: R, out, back } = strike;
-  const [hill, hole, hill2, hole2] = ground.swells.value;
+  const R = strike.radius;
+  const [hill, hole, funnel] = ground.swells.value;
   if (ending === "below") {
-    // The ground gives way under the player, and is drawn down from all around.
-    const sunk = ramp(t, 0.25, S.below - 0.6);
-    hill.set(0, 0, R * 1.9, R * 0.16 * ramp(t, 0, 0.7) * (1 - 0.4 * sunk));
-    hole.set(0, 0, R * 0.78, -R * 0.95 * sunk);
+    // The land lifts as it passes under. Then a bowl opens at the player's feet and spreads,
+    // until everything around slides into it.
+    const wide = ramp(t, S.fall - 2, S.fall + 2.2);
+    hill.set(0, 0, R * 1.9, R * 0.06 * ramp(t, 0, 2.5));
+    hole.set(0, 0, R * THREE.MathUtils.lerp(0.1, 0.78, wide), -R * (0.03 * ramp(t, 1.8, S.fall) + 0.95 * ramp(t, S.fall - 0.2, S.below - 1)));
+    // Steep around the player: walls of sand sliding in from all sides.
+    const steep = ramp(t, S.fall - 1.6, S.fall + 1.4);
+    funnel.set(0, 0, THREE.MathUtils.lerp(3, R * 0.24, steep), -R * 0.17 * steep);
     return;
   }
-  // A small one opens the sand wide enough for the device to slide in.
-  const wide = back ? 1.7 : 1.05;
-  const open = ramp(t, back ? 0.1 : S.breach - 0.12, S.breach + 0.3);
-  // What is left slumps back in.
-  const slump = 1 - 0.88 * ramp(t, S.missed - 1, S.missed + S.after.missed);
-  hill.set(out.x, out.z, R * 1.75, R * 0.42 * ramp(t, 0, S.breach) * slump);
-  hole.set(out.x, out.z, R * wide, -R * 0.75 * open * slump);
-  if (back) {
-    const again = ramp(t, strike.dive - 0.15, strike.dive + 0.35);
-    hill2.set(back.x, back.z, R * 1.9, R * 0.45 * again * slump);
-    hole2.set(back.x, back.z, R * 1.05, -R * 0.8 * again * slump);
-  }
+  // The sand bulges a little under its lower lip. The player's own patch stays.
+  const x = creatureHead.x + creatureFacing.x * R * 0.75;
+  const z = creatureHead.z + creatureFacing.z * R * 0.75;
+  hill.set(x, z, R * 1.2, R * 0.1 * strike.out(t) * ramp(Math.hypot(x, z), 1.2 * R, 3.2 * R));
+  ridge.mouth.value.set(creatureHead.x, creatureHead.y, creatureHead.z, R);
+  ridge.mouthDir.value.copy(creatureFacing);
 }
 
-/** Seen for three or four seconds a round; the rest of the time it is only sand. */
+/** Breaks the surface on its way in; before that it is only sand. */
 export function CreatureBody() {
   const body = useMemo(createCreature, []);
   useFrame(() => {
     const c = round.creature;
     if (warmingUp()) poseCreature((s, out) => out.set(0, s - 900, 0), 0, 1);
-    body.visible = warmingUp() || (round.phase === "strike" && !!c);
-    if (round.phase !== "strike" || !c) return;
-    const t = round.time;
-    const { strike, ending } = c;
-    poseCreature(strike.at, strike.head(t), strike.radius);
-    creature.open.value =
-      ending === "missed"
-        ? 0.75 * ramp(t, 0.4, 0.9) * (1 - ramp(t, 1.0, 1.45))
-        : ending === "below"
-          ? 1 - ramp(t, S.below - 1.5, S.below - 0.1)
-          : (0.25 + 0.75 * ramp(t, 1.6, 2.7)) * (1 - ramp(t, S.swallowed - 0.5, S.swallowed - 0.15));
-    creature.sandy.value = 1 - 0.6 * ramp(t, 1, 4);
+    const t = strikeTime();
+    const out = !!c && t !== null && t > (c.ending === "below" ? 0 : -config.approach.emerge);
+    body.visible = warmingUp() || out;
+    if (!out) return;
+    const { strike } = c;
+    poseCreature((s, out) => strike.at(s, t, out), strike.head(t), strike.radius);
+    creature.open.value = strike.open(t);
+    creature.sandy.value = 1 - 0.55 * ramp(t, -4, 5);
+    // From below the player ends up inside, and looks back up through it.
+    creature.gullet.value = c.ending === "below" ? 3 : 1.2;
+    creature.coarse.value = c.ending === "below" ? 0.5 : 1;
     heave(t);
   });
   return <primitive object={body} />;

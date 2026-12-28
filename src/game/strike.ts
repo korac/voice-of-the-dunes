@@ -1,119 +1,124 @@
 import * as THREE from "three";
 import { config } from "../config";
 import { height } from "../terrain/height";
+import type { Path } from "./path";
 import type { Creature } from "./round";
-import type { Point } from "./resonance";
 
-/** How the creature moves through the air: one curve, and how far along it the head is at each moment. */
+/**
+ * How the creature comes out of the sand. It never leaves the ground: it follows
+ * its path, and only how high it rides changes, from buried to half out.
+ */
 export type Strike = {
   radius: number;
-  /** Where the sand breaks open, and where it goes back under, if it does. */
-  out: Point;
-  back: Point | null;
-  /** Metres along the curve at which the head meets the surface. */
-  surface: number;
-  /** Seconds at which it goes back under. */
-  dive: number;
-  at: (s: number, out: THREE.Vector3) => THREE.Vector3;
+  /** Metres along the path (or upwards, from below) of the head, at a moment. Before the strike, moments are negative. */
   head: (time: number) => number;
+  /** 0 to 1: how far it has broken through. What is left of the ridge falls away as it does. */
+  out: (time: number) => number;
+  /** 0 to 1: how wide the mouth is. */
+  open: (time: number) => number;
+  /** The centre of the body, s metres along, at a moment. */
+  at: (s: number, time: number, out: THREE.Vector3) => THREE.Vector3;
+  /** Seconds at which the head is closest to the player. */
+  close: number;
+  /** Seconds at which the arms go up, and down again. */
+  brace: [number, number];
 };
 
-const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+const S = config.strike;
+const A = config.approach;
+const { lerp, clamp, smoothstep: ramp } = THREE.MathUtils;
 
-/** A smooth curve through the points, straight before the first and after the last. */
-function through(points: THREE.Vector3[]) {
-  const c = new THREE.CatmullRomCurve3(points, false, "centripetal");
-  c.arcLengthDivisions = 400;
-  const length = c.getLength();
-  const start = c.getTangentAt(0);
-  const end = c.getTangentAt(1);
-  return {
-    length,
-    at(s: number, out: THREE.Vector3) {
-      if (s < 0) return out.copy(points[0]).addScaledVector(start, s);
-      if (s > length) return out.copy(points[points.length - 1]).addScaledVector(end, s - length);
-      return c.getPointAt(s / length, out);
-    },
-    /** Distance along the curve to the first point at height y. */
-    rise(y: number) {
-      const p = v(0, 0, 0);
-      for (let s = 0; s < length; s += 0.5) if (c.getPointAt(s / length, p).y > y) return s;
-      return length;
-    },
-  };
+export const radiusOf = (length: number) =>
+  length >= config.creature.giant.length[0] ? length * config.creature.giant.girth : 300 * config.creature.girth * (length / 300) ** config.creature.stout;
+
+/** How long it is on its way before the strike. */
+export const approachSeconds = (ending: Creature["ending"]) => (ending === "below" ? A.giant.seconds : A.seconds);
+
+/** Metres along the path during the approach, `t` seconds before its end. `last` is the speed at the end over the average. */
+export function approachAt(path: Path, last: number, t: number, seconds: number = A.seconds) {
+  const k = clamp(1 + t / seconds, 0, 1);
+  return path.rise * (0.9 * k + (1.2 - last) * k * k + (last - 1.1) * k * k * k);
 }
 
-/** Eases between [time, value] stops. */
-function track(stops: [number, number, ((t: number) => number)?][]) {
-  return (time: number) => {
-    let i = 1;
-    while (i < stops.length - 1 && stops[i][0] < time) i++;
-    const [t0, a] = stops[i - 1];
-    const [t1, b, ease = (t: number) => t] = stops[i];
-    return a + (b - a) * ease(clamp01((time - t0) / (t1 - t0)));
-  };
-}
-const slowEnd = (t: number) => 1 - Math.pow(1 - t, 2.2);
-const slowStart = (t: number) => Math.pow(t, 2.1);
-
-export function planStrike(c: Pick<Creature, "length" | "ending">, device: Point): Strike {
-  const radius = c.length * config.creature.girth;
-  const R = radius;
-  const eye = height(0, 0) + config.camera.eyeHeight;
-  const S = config.strike;
-  const l = Math.hypot(device.x, device.z);
-  // Ahead, through the device; and to one side, the one with more room in view.
-  const ahead = v(device.x / l, 0, device.z / l);
-  const side = v(-ahead.z, 0, ahead.x).multiplyScalar(ahead.x > 0 ? -1 : 1);
-  const spot = (forward: number, aside: number) => v(0, 0, 0).addScaledVector(ahead, forward).addScaledVector(side, aside);
-  const on = (p: THREE.Vector3, up: number) => p.setY(height(p.x, p.z) + up);
-
-  if (c.ending === "missed") {
-    // Up just behind the device, over, and down again off to the side.
-    const near = l + R + 4;
-    const base = spot(near, 0);
-    const down = spot(near + R * 2.6, R * 7.4);
-    const ground = on(base.clone(), 0).y;
-    const path = through([
-      v(base.x, ground - R * 5, base.z), v(base.x, ground, base.z),
-      spot(near + R * 0.1, R * 0.5).setY(ground + R * 2.7), spot(near + R * 0.8, R * 3.1).setY(ground + R * 4.9),
-      spot(near + R * 1.8, R * 6.0).setY(ground + R * 3.2), on(down.clone(), -R * 0.6), on(spot(near + R * 2.9, R * 7.7), -R * 5),
-    ]);
-    const surface = path.rise(ground);
-    const head = track([[0, surface - R * 5], [S.breach, surface - R * 0.2, slowStart], [S.breach + 1.5, surface + R * 8.5, slowEnd], [S.missed, path.length + c.length * 1.02, (t) => Math.pow(t, 1.45)]]);
-    const p = v(0, 0, 0);
-    let dive = S.breach + 0.5;
-    while (dive < S.missed && path.at(head(dive), p).y > height(p.x, p.z)) dive += 0.02;
-    return { radius, out: { x: base.x, z: base.z }, back: { x: down.x, z: down.z }, surface, dive, at: path.at, head };
-  }
+export function planStrike(c: Pick<Creature, "length" | "ending">, path: Path): Strike {
+  const R = radiusOf(c.length);
   if (c.ending === "below") {
     // Straight up, mouth first, around the player.
     const ground = height(0, 0);
-    const path = through([v(0, ground - R * 8, 0), v(0, ground - R * 4, 0), v(0, ground, 0), v(0, ground + R * 4, 0)]);
-    const surface = path.rise(ground);
+    const slowEnd = (t: number) => 1 - Math.pow(1 - t, 1.7);
     return {
-      radius, out: { x: 0, z: 0 }, back: null, surface, dive: 99, at: path.at,
-      head: track([[0, surface - R * 3], [1.0, surface - R * 0.9], [S.below - 0.7, surface + R * 1.45, slowEnd]]),
+      radius: R,
+      head: (t) => ground + (t < S.fall ? lerp(-3, -0.85, clamp(t / S.fall, 0, 1)) : lerp(-0.85, 0.75, slowEnd(clamp((t - S.fall) / (S.below - S.fall - 0.8), 0, 1)))) * R,
+      out: () => 0,
+      open: (t) => 1 - ramp(t, S.below - 1.8, S.below - 0.1),
+      at: (s, _, out) => out.set(0, s, 0),
+      close: S.below,
+      brace: [2.6, 99],
     };
   }
-  // Rears up out of the dune ahead, hangs there, and comes down on the player.
-  const far = R * 2.7 + 5;
-  const base = spot(far, 0);
-  const ground = on(base.clone(), 0).y;
-  const path = through([
-    v(base.x, ground - R * 5, base.z), v(base.x, ground, base.z), spot(far + R * 0.25, 0).setY(ground + R * 2.4),
-    spot(far - R * 0.35, 0).setY(ground + R * 4.1), spot(far - R * 1.5, 0).setY(ground + R * 4.2),
-    spot(R * 0.34, 0).setY(eye + R * 1.9), v(0, eye, 0), spot(-R * 0.35, 0).setY(eye - R * 1.6),
-  ]);
-  const surface = path.rise(ground);
-  const p = v(0, 0, 0);
-  // The lip stops where the shut jaws just about touch the player's face.
-  let meet = path.length;
-  while (path.at(meet, p).distanceTo(v(0, eye, 0)) < R * 1.05 && meet > 0) meet -= 0.25;
-  const hang = surface + (meet - surface) * 0.6;
+
+  const missed = c.ending === "missed";
+  const [small, big] = config.creature.length;
+  const gape = lerp(...config.creature.gape, (c.length - small) / (big - small));
+  const seconds = S[c.ending];
+  const go = missed ? path.length - path.rise : path.close - path.rise + R * 0.45;
+  // It comes on without a break, faster and faster.
+  const last = ((go * S.cruise) / seconds) * (A.seconds / path.rise);
+  const head = (t: number) => {
+    if (t < 0) return approachAt(path, last, t);
+    const k = clamp(t / seconds, 0, 1.4);
+    return path.rise + go * (S.cruise * k + (1 - S.cruise) * k * k * k);
+  };
+  let close = 0;
+  while (close < seconds && head(close) < path.close) close += 0.02;
+
+  // The ground under it, smoothed over its own width: something this heavy does not bob.
+  // The player's dune is steep on one side. There it rides higher, so that half of the
+  // mouth clears the crest all the way in instead of dropping out of sight below it.
+  const summit = height(0, 0);
+  const eye = summit + config.camera.eyeHeight;
+  const footing = (x: number, z: number) => {
+    const [y, r] = [height(x, z), Math.hypot(x, z)];
+    if (r > 170) return y;
+    let slope = -9;
+    for (let d = 1.5; d < Math.min(r, 60); d *= 1.25) slope = Math.max(slope, (height((x / r) * d, (z / r) * d) - eye) / d);
+    const clear = Math.max(y, eye + slope * r - 0.3 * R, r < 12 ? summit - 0.3 * r : -99);
+    return lerp(clear, y, ramp(r, 90, 170));
+  };
+  const from = -20;
+  const count = Math.ceil(path.length + 4 * R - from);
+  const raw = Array.from({ length: count }, (_, i) => {
+    const [x, z] = path.at(from + i);
+    return [x, z, footing(x, z)] as const;
+  });
+  const smooth = (axis: 0 | 1 | 2, reach: number) =>
+    raw.map((_, i) => {
+      let sum = 0;
+      let n = 0;
+      for (let j = Math.max(0, i - reach); j <= Math.min(count - 1, i + reach); j++, n++) sum += raw[j][axis];
+      return sum / n;
+    });
+  const [X, Z, Y] = [smooth(0, 3), smooth(1, 3), smooth(2, Math.round(R * 1.1))];
+
+  const up = (t: number) => {
+    const out = lerp(-1.35, missed ? 0.12 : 0.26, ramp(t, -A.emerge, S.shown));
+    return missed ? lerp(out, -1.7, ramp(t, close + 0.5, seconds + 0.4)) : out;
+  };
   return {
-    radius, out: { x: base.x, z: base.z }, back: null, surface, dive: 99, at: path.at,
-    head: track([[0, surface - R * 5], [S.breach, surface - R * 0.2, slowStart], [S.breach + 1.45, hang, slowEnd], [S.breach + 2.1, hang + R * 0.25], [S.swallowed, meet, slowStart]]),
+    radius: R,
+    head,
+    out: (t) => ramp(t, -A.emerge, -A.emerge * 0.45),
+    open: (t) => lerp(0.12, gape, ramp(t, -A.emerge * 0.6, S.shown + 0.6)) * (missed ? 1 - 0.75 * ramp(t, close - 0.1, close + 0.8) : 1 - 0.35 * ramp(t, seconds - 0.45, seconds)),
+    at(s, t, out) {
+      const k = clamp(s - from, 0, count - 1.001);
+      const i = Math.floor(k);
+      const f = k - i;
+      // Behind the head the back slopes down into the sand again.
+      const behind = head(t) - s;
+      const ride = lerp(up(t), -1.75, ramp(behind, 1.6 * R, 10 * R));
+      return out.set(lerp(X[i], X[i + 1], f), lerp(Y[i], Y[i + 1], f) + ride * R, lerp(Z[i], Z[i + 1], f));
+    },
+    close,
+    brace: missed ? [close - 1.6, close + 1.6] : [seconds - 2.3, 99],
   };
 }

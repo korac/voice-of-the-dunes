@@ -3,14 +3,18 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries, toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { config } from "../config";
-import { round } from "../game/round";
+import { deviceStands, drowned, round } from "../game/round";
 import { height } from "../terrain/height";
 import { ground, swellAt } from "./ground";
 import { shader, solidGLSL, warmingUp } from "./shader";
 
 const H = config.device.height;
 /** How far the hammer lifts before it drops. */
-const LIFT = 0.085;
+export const LIFT = 0.085;
+/** Where the foot of the shaft is, and how it leans, for the hands that hold it. */
+export const standing = { at: new THREE.Vector3(), lean: new THREE.Quaternion() };
+const UP = new THREE.Vector3(0, 1, 0);
+const axis = new THREE.Vector3();
 
 /** A ring of blocks with narrow gaps, extruded upwards from y0 to y1. */
 function cog(blocks: number, gap: number, inner: number, outer: number, y0: number, y1: number, bevel: number, taper = 1) {
@@ -104,18 +108,14 @@ void main() {
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
 }`;
 
-/** Where the hammer is, 0 down to 1 fully lifted, at a moment in the bar. */
+/** Where the hammer is, 0 down to 1 fully lifted, this long after winding. */
 function lift(t: number) {
-  const { bar, hits } = config.device;
-  const at = ((t % bar) + bar) % bar;
-  const next = hits.find(([h]) => h > at)?.[0] ?? bar + hits[0][0];
-  const last = [...hits].reverse().find(([h]) => h <= at)?.[0] ?? hits[hits.length - 1][0] - bar;
-  const since = at - last;
-  const until = next - at;
-  // Climbs steadily, then the spring lets go and it falls in a tenth of a second.
-  const rise = Math.min(Math.max((since - 0.08) / Math.max(next - last - 0.2, 0.1), 0), 1);
+  const { every, first } = config.device;
+  const until = first - t > 0 ? first - t : every - ((t - first) % every);
+  // Climbs steadily, hangs, then the spring lets go and it falls in a tenth of a second.
+  const rise = t < first ? 1 : Math.min(Math.max((every - until - 0.12) / (every - 0.45), 0), 1);
   const fall = Math.min(until / 0.09, 1);
-  return rise * (2 - rise) * (1 - (1 - fall) * (1 - fall)) * Math.min(1, (next - last) / 0.9 + 0.35);
+  return rise * (2 - rise) * (1 - (1 - fall) * (1 - fall));
 }
 
 export function Device() {
@@ -130,7 +130,7 @@ export function Device() {
     const g = group.current!;
     const d = round.device;
     const c = round.creature;
-    const taken = round.phase === "result" || (round.phase === "strike" && c?.ending === "missed" && round.time > config.strike.breach + 0.1);
+    const taken = !deviceStands();
     g.visible = (!!d && !taken) || warmingUp();
     if (!d || taken) {
       ground.post.value.z = 0;
@@ -139,20 +139,22 @@ export function Device() {
     }
     // Pushed down into the sand by both hands.
     const sunk = round.phase === "wind" ? THREE.MathUtils.smootherstep(round.time, 0.05, 0.6) : 1;
-    const y = height(d.x, d.z) + swellAt(d.x, d.z);
+    const y = height(d.x, d.z) + swellAt(d.x, d.z) - 0.4 * drowned();
     g.position.set(d.x, y + (1 - sunk) * 0.24, d.z);
-    g.rotation.set(0.05 + (1 - sunk) * 0.1, d.x * 5, -0.035);
+    g.rotation.set(0.05 + 0.3 * drowned() + (1 - sunk) * 0.1, d.x * 5, -0.035);
     if (round.phase === "strike" && c?.ending === "missed") {
       // The sand runs out from under it and takes it along.
-      const k = THREE.MathUtils.smoothstep(round.time, 0.15, config.strike.breach + 0.1);
-      const { out } = c.strike;
-      const l = Math.hypot(out.x - d.x, out.z - d.z);
-      g.position.x += ((out.x - d.x) / l) * k * k * 3;
-      g.position.z += ((out.z - d.z) / l) * k * k * 3;
+      const k = THREE.MathUtils.smoothstep(round.time, c.strike.close - 0.9, c.strike.close);
+      const [ox, oz] = c.path.at(c.path.close);
+      const l = Math.hypot(ox - d.x, oz - d.z);
+      g.position.x += ((ox - d.x) / l) * k * k * 3;
+      g.position.z += ((oz - d.z) / l) * k * k * 3;
       g.position.y = height(g.position.x, g.position.z) + swellAt(g.position.x, g.position.z) - k * 0.15;
       g.rotation.x -= k * 1.1;
     }
-    hammer.current!.position.y = round.pounding > 0 ? LIFT * lift(round.pounding) : LIFT * 0.9 * round.wound;
+    standing.at.copy(g.position);
+    standing.lean.setFromUnitVectors(UP, axis.copy(UP).applyEuler(g.rotation));
+    hammer.current!.position.y = LIFT * (round.pounding > 0 ? lift(round.pounding) : round.wound);
     hammer.current!.rotation.y = round.wound * 2.4;
     ground.post.value.set(d.x, d.z, H + (1 - sunk) * 0.24 + hammer.current!.position.y, 0.086);
   });

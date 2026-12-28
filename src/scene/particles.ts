@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { groundY, polarGLSL } from "../terrain/bake";
 import { noiseGLSL } from "../terrain/height";
 import { env, hazeGLSL, skyGLSL, windGLSL } from "./env";
+import { ground, surface, swellGLSL } from "./ground";
+import { ridge } from "./ridge";
 import { airShader, warmingUp } from "./shader";
 
 /**
@@ -63,7 +66,11 @@ const puffVertex = /* glsl */ `
 ${flightGLSL}
 out vec2 vUv;
 out vec3 vWorld;
-out float vAlpha, vSeed, vFloor, vSize;
+out float vAlpha, vSeed, vSize, vFloor, vRaised;
+uniform sampler2D surface;
+uniform vec4 mouth;
+uniform vec3 mouthDir;
+${polarGLSL}
 void main() {
   float t = time - info.x;
   float life = t / info.y;
@@ -76,36 +83,67 @@ void main() {
   float turn = (vSeed - 0.5) * (2.0 + 1.4 * life);
   vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * position.xy;
   view.xy += q * size;
+  // Dust that starts high up on a hill of raised sand hangs in front of it, not half inside.
+  float raised = smoothstep(1.0, 6.0, start.w - textureLod(surface, toPolar(start.xz), 0.0).x - ${groundY.toFixed(6)});
+  vRaised = raised;
+  vFloor = mix(-1e3, start.w - size * 0.8, raised);
   vUv = position.xy * 2.0;
   vWorld = (inverse(viewMatrix) * view).xyz;
-  vFloor = start.w;
   vSize = size;
   // Very close dust would only be a flat veil that costs a lot to draw.
   vAlpha = info.w * smoothstep(0.0, 0.08, life) * pow(1.0 - life, 1.3) * smoothstep(0.2, 1.0 + size * 0.35, -view.z);
+  // The big cloud thins out before it reaches the player, or it would hide everything.
+  vAlpha *= mix(1.0, smoothstep(0.7, 2.2, -view.z / size), raised);
+  if (vAlpha < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (mouth.w > 0.0) {
+    // What gets into the mouth is gone, so the throat stays black.
+    vec3 q = (at - mouth.xyz) / mouth.w;
+    float depth = dot(q, mouthDir);
+    q -= depth * mouthDir;
+    vAlpha *= mix(1.0, smoothstep(-0.25, 0.25, depth), 1.0 - smoothstep(0.6, 0.85, length(q)));
+  }
+  view.z = min(view.z + raised * size * 1.4, -0.5);
+  vec4 nearer = projectionMatrix * view;
+  view.z -= raised * size * 1.4;
   gl_Position = projectionMatrix * view;
+  gl_Position.z = nearer.z / nearer.w * gl_Position.w;
 }`;
 
 const puffFragment = /* glsl */ `
 in vec2 vUv;
 in vec3 vWorld;
-in float vAlpha, vSeed, vFloor, vSize;
+in float vAlpha, vSeed, vSize, vFloor, vRaised;
 out vec4 outColor;
 uniform vec3 key, fill, bounce, keyDir, sunDir;
 uniform float time, dayPhase;
-${noiseGLSL}${skyGLSL}${hazeGLSL}
+uniform sampler2D surface;
+${noiseGLSL}${skyGLSL}${hazeGLSL}${polarGLSL}${swellGLSL}
 void main() {
   float r = dot(vUv, vUv);
-  if (r > 1.0) discard;
+  if (r > 1.0 || (1.0 - r) * (1.0 - r) * vAlpha < 0.01) discard;
   float billow = noise(vUv * 2.1 + vSeed * 91.0 + time * 0.12) * 0.62 + noise(vUv * 5.3 - vSeed * 57.0) * 0.38;
+  vec3 right = normalize(vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]));
+  vec3 up = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]));
+  if (vRaised > 0.0) {
+    // Off the hill of a giant many of them make one cloud: they share its billows, which climb.
+    vec2 q = vec2(dot(vWorld, right), dot(vWorld, up) - time * 5.0);
+    vec2 bend = vec2(noise(q / 23.0 + time * 0.2), noise(q / 23.0 + 40.0)) - 0.5;
+    float shared = noise(q / vec2(15.0, 21.0) + bend * 1.6) * 0.5 + noise(q / vec2(5.6, 8.0) + bend * 2.6) * 0.32 + noise(q / vec2(2.1, 3.0) + bend * 3.0) * 0.18;
+    billow = mix(billow, shared * 1.25 - 0.13, vRaised * 0.85);
+  }
   float body = (1.0 - r) * (1.0 - r);
-  float a = smoothstep(0.10, 0.75, body * (0.45 + 1.25 * billow)) * vAlpha * mix(1.0, 1.4, dayPhase);
-  a *= smoothstep(0.0, vSize * 0.35 + 0.01, vWorld.y - vFloor);
+  float a = smoothstep(0.14, 0.62, body * (0.10 + 1.75 * billow)) * vAlpha * mix(1.0, 1.4, dayPhase);
+  // In the big cloud no single one may show its round edge.
+  a = mix(a, body * smoothstep(0.26, 0.68, billow + 0.22 * body) * vAlpha * 1.15, vRaised);
+  // It thins out towards the sand, so no straight edge shows where the two meet.
+  float sand = textureLod(surface, toPolar(vWorld.xz), 0.0).x + ${groundY.toFixed(6)} + swellAt(vWorld.xz).x;
+  sand = max(sand, vFloor);
+  a *= smoothstep(0.0, vSize * mix(0.35, 0.9, vRaised) + 0.01, vWorld.y - sand);
   if (a < 0.003) discard;
   vec3 d = normalize(vWorld - cameraPosition);
   // Lit like a rough ball, and glowing when the sun is behind it.
-  vec3 right = normalize(vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]));
-  vec3 up = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]));
   vec3 n = normalize(right * vUv.x + up * vUv.y - d * sqrt(1.0 - r) + (billow - 0.5) * 0.8);
+  n = normalize(mix(n, vec3(0.0, 0.6, 0.0) - d * 0.6 + right * (billow - 0.5) * 2.0, 0.75 * vRaised));
   float lit = 0.30 + 0.70 * smoothstep(-0.5, 0.9, dot(n, keyDir));
   float through = pow(max(dot(d, sunDir), 0.0), 6.0) * (1.0 - dayPhase);
   vec3 c = vec3(0.45, 0.40, 0.355) * (key * (0.42 * lit + 0.7 * through) + fill * mix(1.3, 2.6, dayPhase) + bounce * 1.6);
@@ -129,7 +167,7 @@ function pool(count: number, soft: boolean) {
   } else geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
 
   const material = soft
-    ? airShader({ vertexShader: puffVertex, fragmentShader: puffFragment })
+    ? airShader({ vertexShader: puffVertex, fragmentShader: puffFragment, uniforms: { surface, swells: ground.swells, mouth: ridge.mouth, mouthDir: ridge.mouthDir } })
     : airShader({ vertexShader: grainVertex, fragmentShader: grainFragment, uniforms: { pixels: { value: 1 } } });
   const object = soft ? new THREE.Mesh(geometry, material) : new THREE.Points(geometry, material);
   object.frustumCulled = false;

@@ -1,8 +1,10 @@
 import { useMemo } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { crestX, height, noiseGLSL } from "../terrain/height";
 import { hazeGLSL, skyGLSL, WIND, windGLSL } from "./env";
 import { airShader } from "./shader";
+import { strikeTime } from "../game/round";
 
 const seeded = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -11,7 +13,7 @@ const seeded = (seed: number) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-/** Walk up and down wind from a random point and stop at the highest sand. */
+/** Walk up and down wind from a random point and stop at the highest sand. Null if that is only part of a slope. */
 function nearestCrest(x: number, z: number, reach: number) {
   let best = -Infinity;
   let bx = x;
@@ -22,7 +24,8 @@ function nearestCrest(x: number, z: number, reach: number) {
     const h = height(px, pz);
     if (h > best) [best, bx, bz] = [h, px, pz];
   }
-  return [bx, best, bz] as const;
+  const end = Math.hypot(bx - x, bz - z) > Math.hypot(WIND.x, WIND.z) * reach * 0.97;
+  return end ? null : ([bx, best, bz] as const);
 }
 
 const shared = /* glsl */ `
@@ -40,6 +43,7 @@ out vec2 vUv;
 out float vAlpha;
 out vec3 vWorld;
 out float vSeed;
+uniform float lull;
 ${noiseGLSL}${shared}
 void main() {
   float dist = length(origin.xz);
@@ -55,6 +59,9 @@ void main() {
   vUv = position.xy + 0.5;
   vSeed = seed.w * 40.0;
   vAlpha = smoothstep(0.0, 0.12, life) * pow(1.0 - life, 1.4) * gustAt(origin.xz);
+  vAlpha *= mix(1.0, smoothstep(110.0, 220.0, dist), lull);
+  // Far off they would only be smudges on the face of a dune.
+  vAlpha *= 1.0 - smoothstep(360.0, 540.0, dist);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -106,6 +113,9 @@ void main() {
   outColor = vec4(key * 0.22 + fill, a * vAlpha * 0.45);
 }`;
 
+/** 0 to 1: the wind near the player holds its breath, so nothing blows across the open mouth. */
+const lull = { value: 0 };
+
 const PLUMES = 420;
 const GRAINS = 3600;
 
@@ -120,9 +130,13 @@ export function Drift() {
         const t = 7 + 290 * Math.pow(rnd(), 1.5);
         at = [crestX(t), height(crestX(t), -t), -t];
       } else {
-        const r = 70 + 620 * rnd();
-        const a = (rnd() - 0.5) * 2.7;
-        at = nearestCrest(Math.sin(a) * r, -Math.cos(a) * r, 95);
+        let crest;
+        do {
+          const r = 70 + 620 * rnd();
+          const a = (rnd() - 0.5) * 2.7;
+          crest = nearestCrest(Math.sin(a) * r, -Math.cos(a) * r, 95);
+        } while (!crest);
+        at = crest;
       }
       origin.set(at, i * 3);
     }
@@ -132,7 +146,7 @@ export function Drift() {
     g.setAttribute("origin", new THREE.InstancedBufferAttribute(origin, 3));
     g.setAttribute("seed", new THREE.InstancedBufferAttribute(seed, 4));
     g.instanceCount = PLUMES;
-    return new THREE.Mesh(g, airShader({ vertexShader: plumeVertex, fragmentShader: plumeFragment, side: THREE.DoubleSide }));
+    return new THREE.Mesh(g, airShader({ vertexShader: plumeVertex, fragmentShader: plumeFragment, side: THREE.DoubleSide, uniforms: { lull } }));
   }, []);
 
   const grains = useMemo(() => {
@@ -156,6 +170,11 @@ export function Drift() {
     };
     return points;
   }, []);
+
+  useFrame((_, dt) => {
+    const t = strikeTime();
+    lull.value = THREE.MathUtils.damp(lull.value, t !== null && t > -5 ? 1 : 0, t === null ? 0.5 : 1.2, dt);
+  });
 
   return (
     <>

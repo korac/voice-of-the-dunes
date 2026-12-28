@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { config } from "../config";
 import { shader, solidGLSL } from "./shader";
 
 const TAU = Math.PI * 2;
@@ -10,8 +11,8 @@ const TAU = Math.PI * 2;
  */
 
 export const SPINE = 72;
-/** Length over radius: a 400 m one is 22 m across. */
-export const SLENDER = 36.4;
+/** Length over radius: a 400 m one is 25 m across. */
+export const SLENDER = 1 / config.creature.girth;
 
 const spine = new THREE.DataTexture(new Float32Array(SPINE * 3 * 4), SPINE, 3, THREE.RGBAFormat, THREE.FloatType);
 
@@ -22,6 +23,10 @@ export const creature = {
   open: { value: 1 },
   /** How far the sand has run off it: 1 just out of the ground. */
   sandy: { value: 1 },
+  /** Length of the throat behind the funnel. */
+  gullet: { value: 1.2 },
+  /** How thick the bristles are for its size. */
+  coarse: { value: 1 },
 };
 
 export const creatureHead = new THREE.Vector3();
@@ -47,136 +52,165 @@ Frame frameAt(float d) {
 }
 `;
 
-const skinGLSL = /* glsl */ `
-/** Relief of the hide at angle a, d radii behind the lip. Also tells how deep in a seam we are. */
-float relief(float a, float d, out float seam) {
-  float turn = a / 6.28318530718;
-  // Collars, each one overlapping the next, with torn edges.
-  float torn = 0.16 * noise(vec2(cos(a), sin(a)) * 7.0 + floor(d * 0.95) * 3.1);
-  float t = fract(d * 0.95 + torn);
-  seam = 1.0 - smoothstep(0.0, 0.2, t);
-  float grooves = noise(vec2(turn * 90.0, floor(d * 0.95) * 9.0 + d * 0.8));
-  return 0.12 * smoothstep(0.0, 0.9, t) * (1.0 - smoothstep(0.96, 1.0, t)) + 0.028 * (grooves - 0.5);
+const formGLSL = /* glsl */ `
+uniform float gullet;
+/** The mouth is no perfect circle: broad corners, and a chipped edge. */
+float uneven(float a, float d) {
+  vec2 c = vec2(cos(a), sin(a));
+  return 1.0 + (0.15 * (noise(c * 1.5 + 4.0) - 0.5) + 0.075 * (noise(c * 5.0 + 9.0) - 0.5) + 0.03 * (noise(c * 17.0) - 0.5)) * (1.0 - smoothstep(0.3, 5.0, d));
 }
-float outerRadius(float d) {
-  // The lip draws shut like a purse.
-  float head = mix(mix(0.30, 1.10, open), 1.0, smoothstep(0.0, 1.9, d));
-  return head * mix(1.0, 0.10, pow(smoothstep(17.0, SLENDER, d), 1.6));
+/** Shut, it draws together like a purse. */
+float drawn(float d) { return mix(mix(0.42, 1.0, open), 1.0, smoothstep(0.0, 2.8, d)); }
+
+/** Hide like weathered rock: layers lying over each other, split by cracks. */
+float relief(float a, float d) {
+  float warp = 0.55 * noise(vec2(a * 1.6, d * 0.7)) + 0.16 * noise(vec2(a * 6.0, d * 2.0));
+  float layer = fract((d + warp) * 1.25);
+  float strata = smoothstep(0.0, 0.75, layer) * (1.0 - smoothstep(0.90, 1.0, layer));
+  float lumps = noise(vec2(a * 2.4, d * 1.5 + 5.0)) - 0.5;
+  float crack = 1.0 - abs(2.0 * noise(vec2(a * 4.2 + 0.6 * d, d * 1.1 + 30.0)) - 1.0);
+  return 0.085 * strata + 0.12 * lumps - 0.075 * smoothstep(0.86, 1.0, crack);
 }
-float innerRadius(float d) {
-  return outerRadius(0.0) * 0.93 * mix(1.0, 0.40, smoothstep(0.0, 3.4, d));
+float outside(float a, float d) {
+  float e = 1.0 - min(d / 0.22, 1.0);
+  float edge = 0.90 + 0.10 * sqrt(max(1.0 - e * e, 0.0));
+  float r = edge * uneven(a, d) * drawn(d) * mix(1.0, 0.10, pow(smoothstep(17.0, SLENDER, d), 1.6));
+  return r + relief(a, d) * smoothstep(0.0, 0.35, d);
 }
+/** From the edge of the lip (0) over the funnel down the throat (1): radius, depth. */
+vec2 inside(float a, float w) {
+  float lip = clamp(w / 0.25, 0.0, 1.0), cone = clamp((w - 0.25) / 0.5, 0.0, 1.0), throat = clamp((w - 0.75) / 0.25, 0.0, 1.0);
+  float hole = 0.27 * mix(0.10, 1.0, open);
+  float r = mix(0.90, 0.70, lip);
+  // The last ring closes the throat.
+  r = (mix(r, hole, cone) - 0.04 * throat) * step(w, 0.999);
+  float rough = noise(vec2(a * 5.0, w * 14.0)) + 0.6 * noise(vec2(a * 15.0, w * 30.0)) - 0.8;
+  float depth = 0.09 * lip * lip - 0.07 * rough * sin(3.14159 * lip) + 0.60 * pow(cone, 1.35) + gullet * throat;
+  return vec2(r * uneven(a, 0.0) * drawn(0.0), depth);
+}
+/** Angle 0 is underneath, where the sand hides the seam. */
+vec3 outwards(Frame f, float a) { return f.side * sin(a) - f.up * cos(a); }
 `;
 
 const bodyVertex = /* glsl */ `
-out vec3 vWorld;
-out vec4 vSkin; // angle, distance behind the lip, 1 inside, height above the frame
-out vec3 vAlong, vOut;
-${solidGLSL}${bendGLSL}${skinGLSL}
+out vec3 vWorld, vNormal, vAround, vAlong, vFacing;
+out vec3 vSkin; // angle; distance behind the lip, or way down the mouth; 1 inside
+${solidGLSL}${bendGLSL}${formGLSL}
+vec3 skin(float a, float d, float within) {
+  vec2 q = within > 0.5 ? inside(a, d) : vec2(outside(a, d), d);
+  Frame f = frameAt(q.y);
+  return f.at + outwards(f, a) * q.x * radius;
+}
 void main() {
-  float a = position.x, d = position.y, inside = position.z;
-  Frame f = frameAt(d);
-  vec3 dir = f.side * cos(a) + f.up * sin(a);
-  float seam;
-  float r = inside > 0.5 ? innerRadius(d) : outerRadius(d) * (1.0 + relief(a, d, seam) * smoothstep(0.0, 0.5, d));
-  vWorld = f.at + dir * r * radius;
-  vSkin = vec4(a, d, inside, r);
-  vAlong = f.along;
-  vOut = dir;
+  float a = position.x, d = position.y, within = position.z;
+  vWorld = skin(a, d, within);
+  vAround = skin(a + 0.02, d, within) - vWorld;
+  vAlong = skin(a, d + (within > 0.5 ? 0.008 : 0.02), within) - vWorld;
+  vNormal = cross(vAround, vAlong) * (within > 0.5 ? 1.0 : -1.0);
+  vFacing = frameAt(0.0).along;
+  vSkin = position;
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
 const bodyFragment = /* glsl */ `
-in vec3 vWorld;
-in vec4 vSkin;
-in vec3 vAlong, vOut;
+in vec3 vWorld, vNormal, vAround, vAlong, vSkin, vFacing;
 out vec4 outColor;
 uniform float radius, open, sandy;
 ${solidGLSL}
 const float SLENDER = ${SLENDER.toFixed(2)};
-${skinGLSL}
-void main() {
-  float a = vSkin.x, d = vSkin.y;
-  vec3 along = normalize(vAlong), away = normalize(vOut);
-  vec3 around = cross(along, away);
-  vec3 c;
-  if (vSkin.z > 0.5) {
-    // The gullet: wet, ribbed, and dark within a body's width.
-    float rib = 0.5 + 0.5 * sin(d * 16.0 + 1.5 * noise(vec2(a * 3.0, d * 2.0)));
-    vec3 N = normalize(-away + along * (0.35 + 0.5 * (rib - 0.5)) + around * 0.5 * (noise(vec2(a * 14.0, d * 5.0)) - 0.5));
-    vec3 flesh = mix(vec3(0.085, 0.030, 0.024), vec3(0.20, 0.075, 0.055), rib);
-    c = shade(flesh, N, vWorld, 0.35, 0.35) * exp(-d * 1.15);
-  } else {
-    float seam, unused;
-    float h = relief(a, d, seam);
-    float e = 0.012;
-    float ha = (relief(a + e, d, unused) - h) / e;
-    float hd = (relief(a, d + e, unused) - h) / e;
-    // Hide that has been scoured for centuries: long scratches over fine pores.
-    vec2 q = vec2(a * 52.0, d * 13.0);
-    float fine = noise(q) * 0.5 + noise(q * 2.3 + 9.0) * 0.3 + noise(q * vec2(5.1, 7.0)) * 0.2;
-    float beside = noise(q + vec2(0.35, 0.0)) * 0.5 + noise(q * 2.3 + 9.0 + vec2(0.35, 0.0)) * 0.3 + noise(q * vec2(5.1, 7.0) + vec2(0.35, 0.0)) * 0.2;
-    vec3 N = normalize(away - around * ha + along * hd + around * (fine - beside) * 1.1);
-    // Old hide the colour of the dunes at dusk, polished on the high parts.
-    float worn = smoothstep(0.03, 0.11, h);
-    vec3 hide = mix(vec3(0.105, 0.080, 0.066), vec3(0.27, 0.215, 0.175), worn * (0.55 + 0.45 * fine));
-    hide *= 0.55 + 0.45 * (1.0 - seam);
-    // Sand lies on top of it and streams out of the seams.
-    float lying = smoothstep(0.25, 0.8, N.y + 0.5 * (fine - 0.5)) * (0.35 + 0.65 * sandy);
-    float stream = smoothstep(0.55, 0.8, noise(vec2(a * 9.0, d * 1.3 - time * 2.4))) * sandy * 0.6;
-    hide = mix(hide, vec3(0.45, 0.39, 0.33), clamp(lying + stream, 0.0, 0.9));
-    c = shade(hide, N, vWorld, 0.72, 1.0);
-    // Light thrown back by the lit dunes keeps the dark side readable.
-    c += hide * (bounce * 4.5 + fill * mix(0.9, 2.6, dayPhase)) * (0.65 - 0.35 * N.y);
-    c *= mix(0.4, 1.0, 1.0 - seam * 0.85);
-  }
-  outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
-}`;
-
-/** Needles: bent horns, rooted in the wall of the mouth and folding inwards as it shuts. */
-const hornVertex = /* glsl */ `
-in vec4 root; // angle, depth inside the mouth, length, lean when open
-out vec3 vWorld, vNormal;
-out float vTip;
-const float SHUT = 1.2, CURL = 0.6, WIDE = 0.014;
-${solidGLSL}${bendGLSL}${skinGLSL}
-vec3 horn(vec2 q) {
-  float a = root.x, v = q.y;
-  Frame f = frameAt(root.y);
-  vec3 dir = f.side * cos(a) + f.up * sin(a);
-  // 0 leans straight ahead, a quarter turn points at the middle of the mouth.
-  float lean = mix(SHUT, root.w, open);
-  float bow = lean + CURL * v;
-  float ahead = (sin(bow) - sin(lean)) / CURL * root.z;
-  float inward = (cos(lean) - cos(bow)) / CURL * root.z;
-  vec3 back = dir * cos(bow) + f.along * sin(bow);
-  vec3 round = cross(f.along, dir) * cos(q.x) + back * sin(q.x);
-  return f.at + (dir * (innerRadius(root.y) - inward) + f.along * ahead + round * WIDE * pow(1.0 - v, 0.85)) * radius;
+float ridged(vec2 q) { return 1.0 - abs(2.0 * noise(q) - 1.0); }
+/** Wrinkles around the body, cracks across them, and grain: too fine for the mesh. */
+float folds(vec2 q) {
+  q += 0.10 * vec2(noise(q * 5.0), noise(q * 5.0 + 20.0));
+  float wrinkles = ridged(q * vec2(3.0, 9.0)) * 0.5 + ridged(q * vec2(8.0, 21.0) + 7.0) * 0.3;
+  float cracks = smoothstep(0.80, 1.0, ridged(q * vec2(7.0, 3.5) + 3.0)) * 0.30;
+  return 0.72 - 0.45 * wrinkles - cracks;
+}
+float stone(vec2 q) {
+  return 0.16 * ridged(q * 17.0 + noise(q * 11.0)) + 0.055 * noise(q * 47.0) + 0.02 * noise(q * 130.0);
 }
 void main() {
-  vec3 p = horn(position.xy);
-  vWorld = p;
-  vNormal = cross(horn(position.xy + vec2(0.05, 0.0)) - p, horn(position.xy + vec2(0.0, -0.02)) - p);
-  vTip = position.y;
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+  float a = vSkin.x, d = vSkin.y;
+  bool within = vSkin.z > 0.5;
+  vec2 q = within ? vec2(a, d * 2.2 + 40.0) : vec2(a, d);
+  float e = 0.012;
+  float h = folds(q), ha = folds(q + vec2(e, 0.0)) - h, hd = folds(q + vec2(0.0, e)) - h;
+  // Coarse stone up close: pits and chips.
+  float f = 0.003;
+  float s = stone(q);
+  ha += (stone(q + vec2(f, 0.0)) - s) * e / f;
+  hd += (stone(q + vec2(0.0, f)) - s) * e / f;
+  h += 1.6 * s;
+  float top = normalize(vNormal).y;
+  vec3 T = normalize(vAround), B = normalize(vAlong);
+  vec3 N = normalize(normalize(vNormal) - (T * ha + B * hd) / e * (within ? 0.10 : 0.055));
+  float cone = within ? clamp((d - 0.25) / 0.5, 0.0, 1.0) : 0.0;
+  // Old hide the colour of rock, pale where it is worn.
+  vec3 hide = mix(vec3(0.045, 0.034, 0.028), vec3(0.225, 0.178, 0.142), smoothstep(0.12, 1.0, h));
+  float shut = 1.0;
+  if (within) {
+    // The lip turns to raw brown flesh, and then to nothing.
+    hide = mix(hide, vec3(0.115, 0.066, 0.045) * (0.3 + 1.3 * h), smoothstep(0.02, 0.22, d));
+    shut = exp(-cone * 3.4) * (1.0 - smoothstep(0.74, 0.82, d));
+  }
+  // Sand lies on top of it and streams down its sides.
+  float lying = smoothstep(0.25, 0.95, top + 0.35 * (h - 0.5)) * (0.30 + 0.60 * sandy);
+  float stream = smoothstep(0.52, 0.80, noise(vec2(a * 1.2 - time * 0.6, d * 26.0)) * 0.6 + noise(vec2(a * 3.0 - time * 1.4, d * 60.0)) * 0.4) * sandy * 0.6;
+  if (!within) hide = mix(hide, vec3(0.36, 0.31, 0.265), clamp(lying + stream, 0.0, 0.92));
+  vec3 c = shade(hide, N, vWorld, 0.92, within ? 0.75 * smoothstep(0.0, 0.4, dot(vFacing, keyDir)) : 1.0);
+  // Light thrown back by the lit dunes keeps the dark side readable.
+  c += hide * (bounce * 4.5 + fill * mix(0.9, 2.6, dayPhase)) * (0.65 - 0.35 * N.y) * (within ? 1.35 : 1.15);
+  outColor = vec4(applyHaze(c * shut, vWorld, cameraPosition), 1.0);
+}`;
+
+/** The bristles: hundreds of long, thin blades that lie in the funnel and point at the throat. */
+const hornVertex = /* glsl */ `
+uniform float coarse;
+in vec4 root; // angle, layer, where the tip ends, a random number
+out vec3 vWorld, vNormal, vFacing;
+out vec2 vBlade; // along the blade, random
+${solidGLSL}${bendGLSL}${formGLSL}
+void main() {
+  float v = position.y;
+  // They stir, in slow waves around the mouth.
+  float sway = sin(time * 1.7 + root.x * 3.0 + root.w * 2.0);
+  float a = root.x + (0.10 * (root.w - 0.5) + 0.018 * sway) * v * v;
+  float tip = mix(0.25, 0.47, root.z) * mix(0.10, 1.0, open);
+  float r = mix(0.725 - 0.035 * root.y, tip, v) * uneven(root.x, 0.0) * drawn(0.0);
+  float depth = 0.05 + 0.40 * pow(v, 1.3) - 0.07 * sin(3.14159 * v) + 0.12 * root.y * v + 0.02 * sway * v;
+  Frame f = frameAt(depth);
+  vec3 dir = outwards(f, a), around = f.side * cos(a) + f.up * sin(a);
+  vec3 n = around * cos(position.x) + f.along * sin(position.x);
+  float thick = mix(0.0105, 0.0022, pow(v, 0.8)) * mix(0.75, 1.25, root.w) * coarse;
+  vWorld = f.at + (dir * r + n * thick) * radius;
+  vNormal = n;
+  vFacing = f.along;
+  vBlade = vec2(v, root.w);
+  gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
 const hornFragment = /* glsl */ `
-in vec3 vWorld, vNormal;
-in float vTip;
+in vec3 vWorld, vNormal, vFacing;
+in vec2 vBlade;
 out vec4 outColor;
 ${solidGLSL}
 void main() {
-  vec3 N = normalize(gl_FrontFacing ? vNormal : -vNormal);
-  vec3 c = shade(mix(vec3(0.16, 0.11, 0.08), vec3(0.62, 0.54, 0.43), smoothstep(0.0, 0.7, vTip)), N, vWorld, 0.35, 0.9);
-  outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
+  vec3 N = normalize(vNormal);
+  float v = vBlade.x;
+  vec3 horn = mix(vec3(0.17, 0.125, 0.092), vec3(0.50, 0.42, 0.33), smoothstep(0.05, 0.55, v)) * mix(0.35, 1.25, vBlade.y);
+  // Each one stands in the shade of its neighbours, more so further in.
+  float shade0 = mix(0.55, 1.0, smoothstep(0.0, 0.25, v)) * mix(1.0, 0.42, smoothstep(0.35, 1.0, v));
+  vec3 c = shade(horn, N, vWorld, 0.6, 0.8 * smoothstep(0.0, 0.4, dot(vFacing, keyDir)));
+  c += horn * (bounce * 3.6 + fill * mix(1.3, 2.6, dayPhase)) * (0.10 + 1.25 * pow(max(dot(N, normalize(cameraPosition - vWorld)), 0.0), 2.5));
+  outColor = vec4(applyHaze(c * shade0, vWorld, cameraPosition), 1.0);
 }`;
 
+/** Rows of rings, each a distance and whether it is inside the mouth. */
 function bodyGeometry() {
-  const around = 144;
+  const around = 192;
   const rings: [number, number][] = [];
-  for (let i = 26; i >= 0; i--) rings.push([(i / 26) * 4.2, 1]);
-  for (let i = 0; i <= 420; i++) rings.push([SLENDER * Math.pow(i / 420, 1.55), 0]);
+  for (let i = 60; i >= 0; i--) rings.push([i / 60, 1]);
+  for (let i = 0; i <= 420; i++) rings.push([SLENDER * Math.pow(i / 420, 1.75), 0]);
   const position = new Float32Array(rings.length * (around + 1) * 3);
   const index: number[] = [];
   let n = 0;
@@ -197,19 +231,17 @@ function bodyGeometry() {
   return g;
 }
 
-function needleGeometry() {
-  const [ROWS, EACH] = [11, 64];
-  const root = new Float32Array(ROWS * EACH * 4);
-  for (let k = 0; k < ROWS; k++)
-    for (let i = 0; i < EACH; i++)
-      root.set([(i / EACH) * TAU + k * 0.049, 0.03 + k * 0.17, 0.42 + 0.22 * Math.random(), 0.35 + k * 0.05], (k * EACH + i) * 4);
+function bristleGeometry() {
+  const COUNT = 1500;
+  const root = new Float32Array(COUNT * 4);
+  for (let i = 0; i < COUNT; i++) root.set([((i + Math.random()) / COUNT) * TAU, Math.random(), Math.random() ** 1.5, Math.random()], i * 4);
   const g = new THREE.InstancedBufferGeometry();
-  const [U, V] = [6, 12];
+  const [U, V] = [4, 10];
   const position: number[] = [];
   const index: number[] = [];
   for (let j = 0; j <= V; j++)
     for (let i = 0; i <= U; i++) {
-      position.push((i / U) * TAU, Math.min(j / V, 0.999), 0);
+      position.push((i / U) * TAU, j / V, 0);
       if (j && i < U) {
         const p = j * (U + 1) + i;
         const q = p - U - 1;
@@ -219,7 +251,7 @@ function needleGeometry() {
   g.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
   g.setIndex(index);
   g.setAttribute("root", new THREE.InstancedBufferAttribute(root, 4));
-  g.instanceCount = ROWS * EACH;
+  g.instanceCount = COUNT;
   return g;
 }
 
@@ -231,23 +263,27 @@ export function createCreature() {
     group.add(mesh);
   };
   add(bodyGeometry(), bodyVertex, bodyFragment);
-  add(needleGeometry(), hornVertex, hornFragment);
+  add(bristleGeometry(), hornVertex, hornFragment);
   return group;
 }
 
 const [p, q, t0, side, up] = Array.from({ length: 5 }, () => new THREE.Vector3());
+const Y = new THREE.Vector3(0, 1, 0);
+export const creatureFacing = new THREE.Vector3(0, 0, 1);
 
 /** Lays the body along a curve, head at `s` metres. `at` may be asked for points before the start. */
 export function poseCreature(at: (s: number, out: THREE.Vector3) => THREE.Vector3, s: number, radius: number) {
   const data = spine.image.data as Float32Array;
   const gap = (SLENDER * radius) / (SPINE - 1);
-  // Carry one sideways direction from tail to head, so the body never twists on itself.
   side.set(1, 0, 0);
   for (let i = SPINE - 1; i >= 0; i--) {
-    at(s - i * gap, p);
+    at(s - i * gap - 0.5, p);
     at(s - i * gap + 0.5, q);
     t0.subVectors(q, p).normalize();
-    side.addScaledVector(t0, -side.dot(t0)).normalize();
+    p.lerp(q, 0.5);
+    // Lying down, its back is up. Upright, carry the last direction on, so it never twists.
+    if (Math.abs(t0.y) < 0.9) side.crossVectors(Y, t0).normalize();
+    else side.addScaledVector(t0, -side.dot(t0)).normalize();
     up.crossVectors(t0, side);
     data.set([p.x, p.y, p.z, 1], i * 4);
     data.set([side.x, side.y, side.z, 0], (SPINE + i) * 4);
@@ -255,6 +291,7 @@ export function poseCreature(at: (s: number, out: THREE.Vector3) => THREE.Vector
   }
   spine.needsUpdate = true;
   creature.radius.value = radius;
-  // Where the head is now, for the camera.
-  creatureHead.set(data[0], data[1], data[2]);
+  // Where the head is now and where it faces, for the camera, the sand and the dust.
+  creatureHead.copy(p);
+  creatureFacing.copy(t0);
 }

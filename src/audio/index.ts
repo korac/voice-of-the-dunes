@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { config } from "../config";
-import { isSilent, nearness, onRound, round } from "../game/round";
+import { nearness, onRound, round } from "../game/round";
 import { env } from "../scene/env";
 import { useStore } from "../state";
 import { groundY } from "../terrain/bake";
@@ -40,14 +40,18 @@ onRound((e) => {
     mixer.sink();
   }
   if (e.type === "phase" && e.phase === "probe") mixer.surface();
-  if (e.type === "phase" && e.phase === "strike") cue = 0;
-  if (e.type === "beat") mixer.drum(e.strength, round.device!.resonance);
+  if (e.type === "phase" && e.phase === "strike") shut = false;
+  if (e.type === "beat") mixer.drum(round.device!.resonance);
+  if (e.type === "haul") mixer.haul();
 });
 
 const forward = new THREE.Vector3();
 const from = new THREE.Vector3(0, 0, -1);
-let clicks = 0;
-let cue = 0;
+/** Ticks so far, and whether the spring is tight. */
+let ticked = 0;
+let wound = false;
+/** Whether the jaws have closed. */
+let shut = false;
 
 export function updateAudio(camera: THREE.Camera, dt: number) {
   if (!mixer) return;
@@ -59,25 +63,23 @@ export function updateAudio(camera: THREE.Camera, dt: number) {
     listener.forwardZ.value = forward.z;
   } else listener.setOrientation(forward.x, forward.y, forward.z, 0, 1, 0);
 
-  // The spring clicks fourteen times on its way to tight.
-  const tight = Math.floor(round.wound * 14);
-  if (tight > clicks) mixer.ratchet(round.wound);
-  clicks = tight;
+  // The spring ticks through every pull, quick and even, and the latch falls in at the end.
+  const { stroke, pull, ticks } = config.device.winding;
+  const place = round.winding ? round.time / stroke : 0;
+  const count = Math.floor(place) * ticks + Math.min(Math.floor(((place % 1) / pull) * ticks), ticks);
+  if (round.winding && ticked && count > ticked) mixer.tick(round.wound);
+  ticked = count;
+  if (round.wound === 1 && !wound) mixer.latch(mixer.ctx.currentTime + 0.05);
+  wound = round.wound === 1;
 
   const c = round.creature;
-  if (round.phase === "strike" && c) {
-    const S = config.strike;
-    const end = S[c.ending];
-    const below = c.ending === "below";
-    // Each cue once, in order.
-    const cues: [number, () => void][] = [
-      [below ? 0.1 : S.breach - 0.1, () => mixer!.eruption((c.length - 120) / 280, end - (below ? 0.4 : S.breach))],
-      c.ending === "missed" ? [c.strike.dive, () => mixer!.dive()] : [end - 0.2, () => mixer!.swallow()],
-    ];
-    if (cue < cues.length && round.time >= cues[cue][0]) cues[cue++][1]();
+  // The growl carries the whole strike. Only the jaws have a sound of their own.
+  if (round.phase === "strike" && c && c.ending !== "missed" && !shut && round.time >= config.strike[c.ending] - 0.2) {
+    shut = true;
+    mixer.swallow();
   }
   const settling = round.phase === "strike" || round.phase === "result";
-  const wind = isSilent() ? 0 : round.phase === "wait" || round.phase === "approach" ? 0.07 : settling ? 0.35 : 1;
+  const wind = round.phase === "wait" || round.phase === "approach" ? 0.07 : settling ? 0.35 : 1;
   if (c) from.set(c.x, 0, c.z).normalize();
   mixer.update({ dayPhase: env.dayPhase.value, wind, near: nearness(), from }, dt);
 }

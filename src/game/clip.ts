@@ -3,6 +3,7 @@ import { config } from "../config";
 import { names } from "../names";
 import { useStore } from "../state";
 import { onRound, round } from "./round";
+import { approachSeconds } from "./strike";
 
 /**
  * Records the last seconds of every round. The end of a strike is known before it
@@ -41,9 +42,9 @@ export function updateClip(canvas: HTMLCanvasElement) {
   if (!type || broken || recorder || !round.creature) return;
   const { ending } = round.creature;
   const S = config.strike;
-  const A = config.approach;
-  const lead = SECONDS - S[ending] - S.after[ending];
-  const due = round.phase === "strike" || (round.phase === "approach" && round.time >= A.seconds + A.silence - lead);
+  // The slowest ending gets a longer clip.
+  const lead = Math.max(SECONDS, S[ending] + S.after[ending] + 1) - S[ending] - S.after[ending];
+  const due = (round.phase === "strike" && round.time >= -lead) || (round.phase === "approach" && round.time >= approachSeconds(ending) - lead);
   if (!due) return;
   try {
     recorder = record(canvas);

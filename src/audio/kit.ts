@@ -4,10 +4,10 @@ export type Kit = ReturnType<typeof createKit>;
 
 type Tone = {
   at: number; from: number; to?: number; /** Seconds to slide between them. */ slide?: number;
-  gain: number; attack?: number; decay: number; type?: OscillatorType; out: AudioNode;
+  gain: number; attack?: number; decay: number; type?: OscillatorType; /** Ends here, however long the decay. */ stop?: number; out: AudioNode;
 };
 type Burst = {
-  at: number; gain: number; attack?: number; decay: number; out: AudioNode; color?: "white" | "brown";
+  at: number; gain: number; attack?: number; decay: number; stop?: number; out: AudioNode; color?: "white" | "brown";
   filter: BiquadFilterType; freq: number; to?: number; q?: number;
 };
 
@@ -80,7 +80,7 @@ export function createKit(ctx: BaseAudioContext) {
     if (t.to) o.frequency.exponentialRampToValueAtTime(t.to, t.at + (t.slide ?? t.decay));
     o.connect(envelope(t.out, t.at, t.gain, attack, t.decay));
     o.start(t.at);
-    o.stop(t.at + attack + t.decay + 0.05);
+    o.stop(t.stop ?? t.at + attack + t.decay + 0.05);
     return o;
   };
   const burst = (b: Burst) => {
@@ -95,7 +95,7 @@ export function createKit(ctx: BaseAudioContext) {
     }
     s.connect(f);
     s.start(b.at, Math.random() * 2);
-    s.stop(b.at + attack + b.decay + 0.05);
+    s.stop(b.stop ?? b.at + attack + b.decay + 0.05);
   };
   /** The hollow under the dune: a dark tail without distinct echoes. */
   const hollow = (seconds: number, out: AudioNode) => {

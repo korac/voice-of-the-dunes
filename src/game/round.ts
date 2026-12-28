@@ -1,6 +1,6 @@
 import { config } from "../config";
 import { findPath, type Path } from "./path";
-import { planStrike, type Strike } from "./strike";
+import { approachAt, approachSeconds, planStrike, radiusOf, type Strike } from "./strike";
 import { pickSpot, resonanceMap, type Point } from "./resonance";
 
 /**
@@ -14,7 +14,8 @@ export type RoundEvent =
   | { type: "phase"; phase: Phase }
   | { type: "strike"; at: Point; resonance: number }
   | { type: "plant"; at: Point; resonance: number }
-  | { type: "beat"; strength: number };
+  | { type: "haul" }
+  | { type: "beat" };
 
 const C = config.round;
 const A = config.approach;
@@ -35,15 +36,17 @@ export type Creature = {
   deep: number;
   x: number;
   z: number;
-  /** To the device, in metres. */
+  /** To the player, in metres. */
   distance: number;
 };
 
-/** Size decides the ending; there is no other dice roll, only how a large one strikes. */
+/** Size decides the ending. */
 export function pickCreature(resonance: number, random = Math.random): { length: number; ending: Ending } {
-  const { length, skew, large, below } = config.creature;
+  const { length, skew, large, giant } = config.creature;
+  if (random() < mix(giant.odds[0], giant.odds[1], resonance) || (import.meta.env.DEV && location.search.includes("giant")))
+    return { length: Math.round(mix(giant.length[0], giant.length[1], Math.pow(random(), giant.skew))), ending: "below" };
   const size = Math.round(mix(length[0], length[1], Math.pow(random(), mix(skew[0], skew[1], resonance))));
-  return { length: size, ending: size < large ? "missed" : random() < below ? "below" : "swallowed" };
+  return { length: size, ending: size < large ? "missed" : "swallowed" };
 }
 
 const listeners = new Set<(e: RoundEvent) => void>();
@@ -66,6 +69,8 @@ const fresh = (last: Point | null) => {
     /** The fist on its way down, and how long until it lands. */
     fist: null as (Point & { in: number }) | null,
     sinceStrike: 10,
+    /** A click that came while the fist was busy: it falls there next. */
+    next: null as (Point & { held: number }) | null,
     /** Seconds since the device started pounding. */
     pounding: 0,
     creature: null as Creature | null,
@@ -89,58 +94,88 @@ export function begin() {
   enter("probe");
 }
 
-export function strike(at: Point) {
-  if (round.phase !== "probe" || round.fist || round.sinceStrike < C.strikePause) return;
-  round.fist = { ...at, in: C.strikeDelay };
+/** `held`: how long the button was down, time in which the hand was already closing and rising. */
+export function strike(at: Point, held = 0) {
+  if (round.phase === "probe") round.next = { ...at, held };
+}
+
+function summon(kind: { length: number; ending: Ending }): Creature {
+  const path = findPath(kind.ending, radiusOf(kind.length));
+  const [x, z] = path.points[0];
+  return { ...kind, path, strike: planStrike(kind, path), s: 0, deep: 0, x, z, distance: Math.hypot(x, z) };
 }
 
 export function plant(at: Point) {
   if (round.phase !== "probe") return;
   const resonance = round.resonance(at);
-  round.fist = null;
+  round.fist = round.next = null;
   round.device = { ...at, resonance };
   const [least, most] = [0, 1].map((i) => mix(C.waitPoor[i], C.waitGood[i], resonance));
   round.waitSeconds = mix(least, most, Math.random());
-  const path = findPath(at);
-  const [x, z] = path.points[0];
-  const kind = pickCreature(resonance);
-  round.creature = { ...kind, path, strike: planStrike(kind, at), s: 0, deep: 0, x, z, distance: path.length };
+  round.creature = summon(pickCreature(resonance));
   enter("wind");
   tell({ type: "plant", at, resonance });
 }
 
+/** It pounds until the creature has it, `ahead` seconds from now. */
+export function deviceStands(ahead = 0) {
+  const c = round.creature;
+  if (round.phase === "result") return false;
+  return !(c?.ending === "missed" && round.phase === "strike" && round.time + ahead > c.strike.close);
+}
+
 function pound(dt: number) {
-  const { bar, hits } = config.device;
+  const { every, first, haul } = config.device;
   const before = round.pounding;
   round.pounding += dt;
-  for (const [at, strength] of hits) {
-    if (Math.floor((before - at) / bar) < Math.floor((round.pounding - at) / bar)) tell({ type: "beat", strength });
-  }
+  const passed = (at: number) => Math.floor((before - at) / every) < Math.floor((round.pounding - at) / every);
+  if (passed(first)) tell({ type: "beat" });
+  // No hauling up for a hit that will not come any more.
+  if (passed(first - haul) && deviceStands(haul)) tell({ type: "haul" });
 }
 
-/** The ridge gathers speed on its way in, then dives and is gone. */
+/** It comes in at an even pace, and passes on to the strike at the speed it has there. The rare one goes under instead. */
 function approach() {
   const c = round.creature!;
-  const t = clamp01(round.time / A.seconds);
-  c.s = (c.path.length - A.dive) * (0.45 * t + 0.55 * t * t);
-  c.deep = clamp01((round.time - A.seconds + 1.3) / 1.3);
-  [c.x, c.z] = c.path.at(c.s);
-  c.distance = Math.hypot(c.x - round.device!.x, c.z - round.device!.z);
+  const t = round.time - approachSeconds(c.ending);
+  if (c.ending === "below") burrow(c, t);
+  else c.s = c.strike.head(t);
+  locate(c);
 }
-
-/** Nothing moves and nothing sounds: the last seconds before it erupts. */
-export const isSilent = () => round.phase === "approach" && round.time > A.seconds;
+/** It keeps coming while it goes under. */
+function burrow(c: Creature, t: number) {
+  const seconds = A.giant.seconds;
+  const speed = (0.5 * c.path.rise) / seconds;
+  c.s = approachAt(c.path, 0.5, t, seconds) + (t > 0 ? speed * 1.5 * (1 - Math.exp(-t / 1.5)) : 0);
+  c.deep = ramp(-1.2, 2.6, t);
+}
+function locate(c: Creature) {
+  [c.x, c.z] = c.path.at(c.s);
+  c.distance = Math.hypot(c.x, c.z);
+}
 
 const ramp = (from: number, to: number, t: number) => {
   const k = clamp01((t - from) / (to - from));
   return k * k * (3 - 2 * k);
 };
-/** How hard the strike shakes the world: the breach, a held breath, then the end. */
-function violence(ending: Ending, t: number) {
-  if (ending === "below") return 0.75 * ramp(0, 1.4, t) * (1 - ramp(S.below, S.below + 0.3, t));
-  const breach = ramp(0, S.breach, t) * (1 - 0.6 * ramp(S.breach + 0.3, S.breach + 1.5, t));
-  if (ending === "missed") return breach * (1 - ramp(S.missed - 1, S.missed + 0.6, t));
-  return Math.max(breach, ramp(S.breach + 2.2, S.swallowed, t) * 0.9) * (1 - ramp(S.swallowed, S.swallowed + 0.3, t));
+/** A bigger one shakes the ground harder. */
+const closeness = ({ distance, length, ending }: Creature) => clamp01(1 - distance / (ending === "below" ? 1700 : 640)) * mix(0.8, 1, clamp01((length - 120) / 280));
+/** Seconds from the start of the strike, negative while it is still on its way. Null without a creature. */
+export function strikeTime() {
+  if (!round.creature) return null;
+  return round.phase === "approach" ? round.time - approachSeconds(round.creature.ending) : round.phase === "strike" ? round.time : null;
+}
+/** How hard the strike shakes the world. */
+function violence(c: Creature, t: number) {
+  const { ending } = c;
+  if (ending === "below") return (0.6 + 0.12 * ramp(0, 2, t) + 0.2 * ramp(S.fall, S.fall + 1, t)) * (1 - ramp(S.below, S.below + 0.3, t));
+  return closeness(c) * (1 - ramp(S[ending] - (ending === "missed" ? 1 : 0), S[ending] + 0.4, t));
+}
+
+/** 0 to 1: how far the player and everything else has sunk into the liquid sand. */
+export function drowned() {
+  const below = round.phase === "strike" && round.creature?.ending === "below";
+  return below ? ramp(S.drown[0], S.drown[1], round.time) : 0;
 }
 
 /** 1 when the player sees nothing: jaws shut, or the cut between two rounds. */
@@ -154,9 +189,9 @@ export function darkness() {
 /** 0 far or gone, 1 right here. Sound, shake and dancing sand all follow it. */
 export function nearness() {
   const c = round.creature;
-  if (c && round.phase === "strike") return violence(c.ending, round.time);
+  if (c && round.phase === "strike") return violence(c, round.time);
   if (!c || round.phase !== "approach") return 0;
-  return clamp01(1 - c.distance / 640) * (1 - c.deep) * clamp01(round.time / 2.5);
+  return closeness(c) * (1 - (c.ending === "below" ? 0.1 : 0.5) * c.deep) * clamp01(round.time / 2.5);
 }
 
 export function step(dt: number) {
@@ -168,6 +203,12 @@ export function step(dt: number) {
     round.sinceStrike = 0;
     tell({ type: "strike", at: { x, z }, resonance: round.resonance({ x, z }) });
   }
+  if (round.next && !round.fist && round.sinceStrike >= C.strikePause) {
+    // A single blow has time to be raised. In a quick series the fist is still up.
+    const { x, z, held } = round.next;
+    round.fist = { x, z, in: round.sinceStrike < 0.4 ? C.strikeDelay : Math.min(C.strikeRaise, Math.max(C.strikeDelay, C.strikeRaise + 0.04 - held)) };
+    round.next = null;
+  }
   switch (round.phase) {
     case "wind":
       if (round.winding) round.wound = Math.min(1, round.wound + dt / C.windSeconds);
@@ -178,13 +219,18 @@ export function step(dt: number) {
       if (round.time >= round.waitSeconds) enter("approach");
       break;
     case "approach":
-      if (isSilent()) round.pounding = 0;
-      else pound(dt);
+      pound(dt);
       approach();
-      if (round.time >= A.seconds + A.silence) enter("strike");
+      if (round.time >= approachSeconds(round.creature!.ending)) enter("strike");
       break;
     case "strike": {
-      const { ending } = round.creature!;
+      const c = round.creature!;
+      const { ending } = c;
+      if (ending !== "below") {
+        c.s = c.strike.head(round.time);
+        locate(c);
+      } else burrow(c, round.time);
+      if (deviceStands()) pound(dt);
       if (round.time >= S[ending] + S.after[ending]) enter("result");
       break;
     }
@@ -196,7 +242,7 @@ export const debug = { speed: 1, view: null as null | { from: number[]; to: numb
 export function stage(length: number, ending: Ending, time = 0, at: Point = { x: 0.5, z: -1.35 }) {
   round.phase = "probe";
   plant(at);
-  Object.assign(round.creature!, { length, ending, strike: planStrike({ length, ending }, at) });
+  round.creature = summon({ length, ending });
   round.wound = 1;
   enter("strike");
   round.time = time;

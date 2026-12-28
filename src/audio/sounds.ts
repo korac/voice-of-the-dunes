@@ -2,113 +2,81 @@ import type { Kit } from "./kit";
 
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 
-/** Knuckles on sand: a dry, dead thud at 0, a deep ringing boom at 1. */
-export function fist(kit: Kit, at: number, r: number, out: AudioNode, tail: AudioNode) {
-  const body = kit.drive(mix(1.8, 3.4, r), out);
-  // Skin and grains. Loudest when the sand is dead.
-  kit.burst({ at, gain: mix(1, 0.4, r), decay: mix(0.075, 0.05, r), filter: "bandpass", freq: 1500, to: 500, q: 0.6, out });
-  kit.burst({ at, gain: 0.5, decay: 0.09, filter: "lowpass", freq: 420, out: body, color: "brown" });
-  kit.tone({ at, from: mix(150, 125, r), to: mix(88, 52, r), slide: 0.05, gain: mix(0.5, 0.75, r), decay: mix(0.085, 0.5, r), out: body });
+/** The side of a fist on sand: a short dry knock at 0. At 1 the hollow ground under it answers with a long, deep rumble. */
+export function fist(kit: Kit, at: number, r: number, out: AudioNode, ground: AudioNode) {
+  const knock = kit.gain(2.4, out);
+  // The knock is over before it can sound like a note.
+  kit.burst({ at, gain: mix(0.6, 0.5, r), attack: 0.001, decay: 0.05, filter: "bandpass", freq: 900, to: 350, q: 0.5, out: knock });
+  kit.burst({ at, gain: 1.6, attack: 0.001, decay: 0.09, filter: "lowpass", freq: 320, to: 120, out: knock, color: "brown" });
+  kit.tone({ at, from: 150, to: 105, slide: 0.05, gain: 0.5, decay: 0.09, out: knock });
+  kit.tone({ at: at + 0.004, from: 62, to: 48, slide: 0.08, gain: 0.4, attack: 0.008, decay: 0.13, out: knock });
+  // The sand gives, and settles.
+  kit.burst({ at: at + 0.045, gain: 0.16, attack: 0.01, decay: 0.09, filter: "bandpass", freq: 260, q: 0.6, out: knock });
   if (r < 0.04) return;
-  // The hollow below answers: uneven overtones, each fading faster than the one under it.
-  const root = mix(98, 61, r);
-  const ring = kit.gain(Math.pow(r, 1.25), body);
-  ring.connect(kit.gain(0.9 * r, tail));
-  [1, 1.51, 2.02, 2.77, 3.86, 5.24].forEach((ratio, i) =>
-    kit.tone({
-      at: at + 0.004 * i, from: root * ratio * 1.03, to: root * ratio, slide: 0.12,
-      gain: [0.5, 0.26, 0.24, 0.13, 0.08, 0.045][i], attack: 0.006, decay: mix(0.12, 3.2, r * r) / Math.pow(ratio, 0.65), out: ring,
-    }),
-  );
-}
-
-/** The device: iron on iron, driven into the ground, with a long low tail. */
-export function drum(kit: Kit, at: number, strength: number, r: number, out: AudioNode, tail: AudioNode) {
-  const level = kit.gain(strength, out);
-  level.connect(kit.gain(0.55 + 0.5 * r, tail));
-  const body = kit.drive(3.6, level);
-  kit.tone({ at, from: 118, to: mix(56, 44, r), slide: 0.07, gain: 0.85, decay: mix(0.4, 0.75, r), out: body });
-  kit.tone({ at, from: 176, to: 88, slide: 0.06, gain: 0.32, decay: 0.3, out: body });
-  kit.burst({ at, gain: 0.7, decay: 0.13, filter: "lowpass", freq: 700, to: 160, out: body, color: "brown" });
-  // Iron: short, damped, a little out of tune with itself.
-  [211, 327, 508, 797, 1240].forEach((f, i) =>
-    kit.tone({ at, from: f, gain: [0.12, 0.09, 0.07, 0.04, 0.025][i], decay: [0.32, 0.24, 0.16, 0.1, 0.06][i], type: "triangle", out: level }),
-  );
-  kit.burst({ at, gain: 0.16, decay: 0.03, filter: "highpass", freq: 2600, out: level });
-  kit.burst({ at: at + 0.015, gain: 0.07, attack: 0.02, decay: 0.28, filter: "bandpass", freq: 3400, q: 0.5, out: level });
-}
-
-/**
- * The eruption: the ground splitting, a throat the size of a hall, and tonnes of
- * sand coming down. `size` 0 to 1 makes it lower and longer.
- */
-export function eruption(kit: Kit, at: number, size: number, seconds: number, out: AudioNode, tail: AudioNode) {
-  const { ctx } = kit;
-  // The split.
-  const hit = kit.drive(4, out);
-  kit.tone({ at, from: 110, to: 27, slide: 0.5, gain: 0.95, decay: 1.6, out: hit });
-  kit.tone({ at, from: 190, to: 52, slide: 0.35, gain: 0.4, decay: 0.8, out: hit });
-  kit.burst({ at, gain: 1, decay: 1.3, filter: "lowpass", freq: 1500, to: 110, out: hit, color: "brown" });
-  kit.burst({ at, gain: 0.5, attack: 0.01, decay: 0.7, filter: "bandpass", freq: 2600, to: 500, q: 0.4, out });
-  hit.connect(kit.gain(0.5, tail));
-
-  // The roar: rough low voices through a changing throat.
-  const level = ctx.createGain();
-  level.gain.setValueAtTime(0, at);
-  level.gain.linearRampToValueAtTime(0.75, at + 0.35);
-  level.gain.setValueAtTime(0.75, at + seconds * 0.35);
-  level.gain.linearRampToValueAtTime(0.4, at + seconds * 0.6);
-  level.gain.linearRampToValueAtTime(0.9, at + seconds * 0.92);
-  level.gain.linearRampToValueAtTime(0, at + seconds + 0.5);
-  level.connect(out);
-  level.connect(kit.gain(0.6, tail));
-  const rough = ctx.createGain();
-  rough.gain.value = 0.62;
-  const voice = kit.drive(5, rough);
-  const low = mix(1.25, 0.85, size);
-  [43, 44.7, 65.2, 87.5].forEach((f, i) => {
-    const o = ctx.createOscillator();
-    o.type = "sawtooth";
-    const p = o.frequency;
-    p.setValueAtTime(f * low * 0.7, at);
-    p.linearRampToValueAtTime(f * low * 1.55, at + 0.6);
-    p.linearRampToValueAtTime(f * low * 1.0, at + seconds * 0.55);
-    p.linearRampToValueAtTime(f * low * 1.3, at + seconds * 0.9);
-    p.linearRampToValueAtTime(f * low * 0.6, at + seconds + 0.5);
-    o.connect(kit.gain([0.3, 0.3, 0.18, 0.12][i], voice));
-    o.start(at);
-    o.stop(at + seconds + 0.6);
-  });
-  const breath = kit.loop("brown", kit.gain(0.5, voice), 1.4);
-  breath.stop(at + seconds + 0.6);
-  // A flutter in the throat, too fast to count and too slow to be a note.
-  const flutter = ctx.createOscillator();
-  flutter.frequency.setValueAtTime(17, at);
-  flutter.frequency.linearRampToValueAtTime(27, at + seconds);
-  flutter.connect(kit.gain(0.36, undefined)).connect(rough.gain);
-  flutter.start(at);
-  flutter.stop(at + seconds + 0.6);
-  for (const [from, to, q, g] of [[190, 330, 1.6, 1], [520, 900, 2.6, 0.55], [1300, 1900, 3, 0.2]] as const) {
-    const f = kit.filter("bandpass", from, q, kit.gain(g, level));
-    f.frequency.setValueAtTime(from, at);
-    f.frequency.linearRampToValueAtTime(to, at + 0.8);
-    f.frequency.linearRampToValueAtTime(from * 0.8, at + seconds * 0.6);
-    f.frequency.linearRampToValueAtTime(to * 1.1, at + seconds);
-    rough.connect(f);
+  // The rumble has no pitch, which is what keeps it from being a drum. The deeper, the later it swells and the longer it lasts.
+  const loud = Math.pow(r, 1.25);
+  const long = mix(0.25, 1, r);
+  // Darker and darker as it dies away.
+  const dark = kit.filter("lowpass", 200, 0.4, kit.gain(1.8, ground));
+  dark.frequency.setValueAtTime(200, at);
+  dark.frequency.exponentialRampToValueAtTime(70, at + 1.5);
+  for (const side of [-0.7, 0.7]) {
+    const pan = kit.ctx.createStereoPanner();
+    pan.pan.value = side;
+    pan.connect(dark);
+    for (const [freq, q, gain, attack, decay] of [[34, 1.1, 3, 0.11, 2.9], [56, 1.2, 2.4, 0.07, 2.6], [95, 1.2, 1, 0.02, 2.2], [185, 1.2, 0.45, 0.012, 1.6]])
+      kit.burst({ at, gain: gain * loud, attack, decay: decay * long, filter: "bandpass", freq: freq * mix(1.5, 1, r), q, out: pan, color: "brown" });
   }
-
-  // Sand coming down, first in sheets and then in trickles.
-  kit.burst({ at: at + 0.15, gain: 0.3, attack: 0.5, decay: seconds + 1.5, filter: "bandpass", freq: 1800, to: 4200, q: 0.35, out });
-  kit.burst({ at: at + 0.1, gain: 0.5, attack: 0.4, decay: seconds, filter: "lowpass", freq: 380, to: 160, out, color: "brown" });
 }
 
-/** Something that big going back under. */
-export function dive(kit: Kit, at: number, out: AudioNode, tail: AudioNode) {
-  const body = kit.drive(3.4, out);
-  body.connect(kit.gain(0.4, tail));
-  kit.tone({ at, from: 85, to: 30, slide: 0.4, gain: 0.7, decay: 1.3, out: body });
-  kit.burst({ at, gain: 0.8, attack: 0.05, decay: 1.8, filter: "lowpass", freq: 900, to: 120, out: body, color: "brown" });
-  kit.burst({ at, gain: 0.22, attack: 0.3, decay: 3, filter: "bandpass", freq: 2400, to: 4600, q: 0.4, out });
+/** The hammer is hauled back up, rattling, then drops through its guides with a rush, `lead` seconds from `at`. */
+export function haul(kit: Kit, at: number, lead: number, out: AudioNode) {
+  const drop = at + lead;
+  // Weight on the move: a low purr, pawls slipping over teeth, a dry squeal of iron.
+  kit.burst({ at, gain: 1.9, attack: 0.1, decay: 0.75, filter: "bandpass", freq: 52, q: 1.6, out, color: "brown" });
+  kit.tone({ at, from: 43, to: 54, slide: 0.3, gain: 0.2, attack: 0.08, decay: 0.6, out });
+  for (let i = 0; i < 9; i++)
+    kit.burst({ at: at + 0.24 + 0.047 * i, gain: 0.477 - 0.025 * Math.abs(i - 4), decay: 0.026, filter: "bandpass", freq: 430 + 60 * (i % 3), q: 1.4, out });
+  kit.burst({ at: at + 0.24, gain: 0.1, attack: 0.05, decay: 0.4, filter: "highpass", freq: 7000, out });
+  kit.tone({ at: at + 0.3, from: 2450, to: 1900, slide: 0.24, gain: 0.015, attack: 0.05, decay: 0.3, type: "triangle", out });
+  // Let go: air and iron rushing down, all noise and no note, and the ground bracing under it.
+  const from = drop - 0.2;
+  const rush = kit.gain(0, out);
+  rush.gain.setValueAtTime(0.05, from);
+  rush.gain.exponentialRampToValueAtTime(1, drop);
+  rush.gain.linearRampToValueAtTime(0, drop + 0.012);
+  const held = { at: from, attack: 0.02, decay: 4, out: rush, stop: drop + 0.02 };
+  for (const [freq, q, gain] of [[200, 0.9, 1.3], [430, 1.5, 0.45], [840, 2.5, 0.42], [1900, 0.8, 0.22], [6200, 2, 0.13]])
+    kit.burst({ ...held, filter: "bandpass", freq, q, gain });
+  kit.burst({ ...held, filter: "lowpass", freq: 95, gain: 3, color: "brown" });
+}
+
+/** The hammer lands: a crack, and under it the whole weight of the thing going into the sand. */
+export function drum(kit: Kit, at: number, r: number, out: AudioNode, tail: AudioNode) {
+  const level = kit.gain(1.3, out);
+  // Open desert: only the low end comes back.
+  level.connect(kit.filter("lowpass", 110, 0.5, kit.gain(0.03 + 0.07 * r, tail)));
+  const body = kit.drive(1.9, level);
+  // The boom swells for a moment after the contact, then is cut short by the sand.
+  const boom = kit.gain(0, body);
+  const g = boom.gain;
+  g.setValueAtTime(0, at);
+  g.linearRampToValueAtTime(0.7, at + 0.005);
+  g.linearRampToValueAtTime(1, at + 0.04);
+  g.setValueAtTime(1, at + 0.055);
+  g.exponentialRampToValueAtTime(0.13, at + 0.12);
+  g.exponentialRampToValueAtTime(0.0005, at + 0.32);
+  const held = { at, attack: 0.001, decay: 6, out: boom, stop: at + 0.34 };
+  kit.tone({ ...held, from: 96, to: 54, slide: 0.05, gain: 0.72 });
+  kit.tone({ ...held, from: 40, to: 27, slide: 0.05, gain: 0.55 });
+  kit.tone({ ...held, from: 150, to: 81, slide: 0.05, gain: 0.34 });
+  kit.tone({ at, from: 250, to: 140, slide: 0.05, gain: 0.34, decay: 0.12, out: body });
+  // Contact: everything at once, from the top down.
+  kit.burst({ at, gain: 0.44, attack: 0.001, decay: 0.12, filter: "lowpass", freq: 2100, to: 130, out: body });
+  kit.burst({ at, gain: 0.85, attack: 0.001, decay: 0.13, filter: "lowpass", freq: 900, to: 90, out: body, color: "brown" });
+  [417, 452, 525, 770, 950].forEach((f, i) => kit.tone({ at, from: f, gain: [0.13, 0.13, 0.1, 0.08, 0.06][i], decay: 0.13, type: "triangle", out: level }));
+  // The shaft settles. Felt more than heard: far below the hit, or it would count as a second beat.
+  kit.tone({ at: at + 0.29, from: 50, to: 44, slide: 0.1, gain: 0.3, attack: 0.025, decay: 0.22, out: level });
 }
 
 /** The jaws meeting around you: a wet slam, then a heartbeat, then less of it. */
@@ -121,12 +89,21 @@ export function swallow(kit: Kit, at: number, out: AudioNode) {
   );
 }
 
-/** One click of the spring being wound; it tightens as `t` runs from 0 to 1. */
-export function ratchet(kit: Kit, at: number, t: number, out: AudioNode) {
-  const f = mix(520, 900, t);
-  kit.burst({ at, gain: 0.6, decay: 0.022, filter: "bandpass", freq: f * 4, q: 2, out });
-  kit.tone({ at, from: f, to: f * 0.8, gain: 0.16, decay: 0.05, type: "square", out });
-  kit.tone({ at, from: mix(95, 150, t), gain: 0.22, decay: 0.07, type: "triangle", out });
+/** One tick of the spring being wound: tiny, dry and very high. */
+export function tick(kit: Kit, at: number, t: number, out: AudioNode) {
+  const loud = mix(0.75, 1.1, t) * mix(0.8, 1.2, Math.random());
+  const bright = mix(6200, 7600, t) * mix(0.94, 1.06, Math.random());
+  kit.burst({ at, gain: 0.95 * loud, attack: 0.0004, decay: 0.012, filter: "bandpass", freq: bright, q: 1.6, out });
+  kit.burst({ at, gain: 0.3 * loud, attack: 0.0004, decay: 0.006, filter: "highpass", freq: 9000, out });
+  kit.burst({ at, gain: 0.12 * loud, attack: 0.0004, decay: 0.012, filter: "bandpass", freq: 2700, q: 1.5, out });
+}
+
+/** The spring is tight: the latch falls in. */
+export function latch(kit: Kit, at: number, out: AudioNode) {
+  kit.burst({ at, gain: 1.1, attack: 0.0004, decay: 0.022, filter: "bandpass", freq: 3300, q: 0.5, out });
+  kit.burst({ at, gain: 0.5, attack: 0.0004, decay: 0.012, filter: "highpass", freq: 6500, out });
+  kit.burst({ at, gain: 0.7, decay: 0.035, filter: "bandpass", freq: 1250, q: 1.5, out });
+  kit.tone({ at, from: 165, to: 120, gain: 0.16, decay: 0.07, type: "triangle", out });
 }
 
 /** The shaft pushed down into the sand. */

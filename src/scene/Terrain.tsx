@@ -5,12 +5,12 @@ import { type Bake, groundY, R_MAX, R_MIN, polarGLSL } from "../terrain/bake";
 import { heightGLSL, noiseGLSL } from "../terrain/height";
 import { config } from "../config";
 import { hazeGLSL, skyGLSL, windGLSL } from "./env";
-import { ground, groundGLSL, swellGLSL } from "./ground";
+import { ground, groundGLSL, surface, swellGLSL } from "./ground";
 import { ridge, ridgeGLSL, ridgeShadowGLSL } from "./ridge";
 import { shader } from "./shader";
 
-const SECTORS = 12;
-const ARC = (240 * Math.PI) / 180; // widest look, plus half of a wide screen
+const SECTORS = 14;
+const ARC = (280 * Math.PI) / 180; // widest look, at what comes in from the side, plus half of a wide screen
 const COLUMNS = 80;
 /** Rings of vertices: [radius, rows from the previous radius]. Most go where crests are seen against the sky. */
 const RINGS = [
@@ -64,6 +64,7 @@ ${noiseGLSL}${polarGLSL}${ridgeGLSL}${swellGLSL}
 void main() {
   float sand = textureLod(surface, toPolar(position.xz), 0.0).r + ${groundY.toFixed(6)};
   vWorld = vec3(position.x, sand + ridgeHeight(position.xz) + swellAt(position.xz).x, position.z);
+  vWorld.y = outOfMouth(vWorld);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -72,23 +73,8 @@ in vec3 vWorld;
 out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
-uniform float time, accent, dayPhase, pixelAngle;
+uniform float accent, dayPhase, pixelAngle;
 ${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}${ridgeGLSL}${ridgeShadowGLSL}${swellGLSL}
-/** Noise and its slope: (dx, dy). */
-vec3 noiseSlope(vec2 p) {
-  vec2 i = floor(p);
-  vec2 w = p - i;
-  vec2 u = w * w * w * (w * (w * 6.0 - 15.0) + 10.0);
-  vec2 du = 30.0 * w * w * (w * (w - 2.0) + 1.0);
-  ivec2 c = ivec2(i);
-  float a = hash21(c);
-  float b = hash21(c + ivec2(1, 0));
-  float d = hash21(c + ivec2(0, 1));
-  float e = hash21(c + ivec2(1, 1));
-  float k = a - b - d + e;
-  return vec3(a + (b - a) * u.x + (d - a + k * u.x) * u.y, du * vec2(b - a + k * u.y, d - a + k * u.x));
-}
-
 /** Wind ripples: long sinuous lines, broad troughs and narrow crests. Returns their slope. */
 vec2 rippleSlope(vec2 p, vec2 dir, float len, float wander, float tall, vec2 reach) {
   // Fade out before the lines get finer than the pixels. The reach is the ground
@@ -103,6 +89,27 @@ vec2 rippleSlope(vec2 p, vec2 dir, float len, float wander, float tall, vec2 rea
   float bent = a + 0.6 * sin(a);
   float s = sin(bent) * 0.5 + 0.5; // height is 1.7 s squared
   return 1.7 * s * cos(bent) * (1.0 + 0.6 * cos(a)) * da * tall * fade;
+}
+
+/** Sand shaken until it flows heaps up in soft round pillows. Slope, and height from 0 to 1. */
+vec3 pillows(vec2 p, float size) {
+  vec2 stretch = vec2(1.0, 0.68) / size;
+  vec2 q = p * stretch + 0.5 * vec2(noise(p / size * 0.4), noise(p / size * 0.4 + 11.0));
+  vec2 cell = floor(q);
+  vec3 sum = vec3(0.0); // each heap pulls by how near it is, so they run into each other
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 c = cell + vec2(i, j);
+      ivec2 k = ivec2(c);
+      vec2 r = vec2(hash21(k), hash21(k + 57));
+      // They quiver, each at its own pace.
+      vec2 d = q - c - 0.15 - 0.7 * r - 0.05 * sin(time * (17.0 + 9.0 * r.yx) + 6.0 * r);
+      sum += vec3(d, 1.0) * exp(-7.0 * dot(d, d));
+    }
+  }
+  // Loose sand is never smooth.
+  vec2 lumps = noiseSlope(p / size * 2.3).yz * 0.16;
+  return vec3(-sum.xy / max(sum.z, 1e-4) * stretch * size * 1.5 + lumps, smoothstep(0.15, 1.0, sum.z));
 }
 
 void main() {
@@ -137,6 +144,17 @@ void main() {
     raised.w = min(raised.w, 1.0);
   }
   g = mix(g, s.yz, raised.w) + raised.yz;
+  float crease = 0.0;
+  float flowing = boil * (1.0 - smoothstep(0.5, 1.0, length(p) / (12.0 + 170.0 * boil)));
+  flowing *= 1.0 - torn.z;
+  if (flowing > 0.0) {
+    float far = smoothstep(7.0, 15.0, dist);
+    vec3 heap = vec3(0.0);
+    if (far < 1.0) heap += (1.0 - far) * pillows(p, 0.19);
+    if (far > 0.0) heap += far * pillows(p + 40.0, 1.5);
+    g = mix(g, s.yz + raised.yz, flowing * 0.7) + heap.xy * flowing;
+    crease = flowing * (1.0 - smoothstep(0.0, 0.65, heap.z));
+  }
   // Thin slides running down the steep faces.
   float slide = noise(vec2(dot(p, normalize(vec2(-s.z, s.y) + 1e-4)) * 1.1, dot(p, s.yz) * 0.10));
   g += (slide - 0.5) * 0.10 * s.yz * (1.0 - calm);
@@ -159,8 +177,7 @@ void main() {
   vec2 sh = texture(shadow, uv).rg;
   float y = s.x + raised.x;
   // What blocks the light may have sunk or risen too.
-  float lift = raised.x;
-  if (raised.w > 0.0) lift -= swellAt(p + normalize(keyDir.xz) * sh.y).x;
+  float lift = raised.x - swellAt(p + normalize(keyDir.xz) * sh.y).x;
   float sun = 0.0;
   for (int i = 0; i < 5; i++) {
     vec2 o = i == 0 ? vec2(0.0) : vec2(i < 3 ? -0.9 : 0.9, i % 2 == 0 ? -0.9 : 0.9) / vec2(2048.0, 1024.0);
@@ -173,7 +190,7 @@ void main() {
   if (dist < 14.0) sun *= postShadow(p, keyDir);
 
   float ndl = max(dot(N, keyDir), 0.0);
-  float ndl0 = max(dot(raised.w > 0.0 ? N : N0, keyDir), 0.0);
+  float ndl0 = max(dot(mix(N0, N, smoothstep(0.0, 0.2, raised.w)), keyDir), 0.0);
   // Sand scatters inside itself, which lifts light at grazing angles.
   float lambert = mix(ndl, sqrt(ndl * max(ndl0, 0.02)), 0.35);
   // At night the open sand beyond your dune sinks back. Squaring darkens the flats
@@ -201,13 +218,17 @@ void main() {
 
   // Grains pouring down the flanks, paler than the crust they broke through.
   float pour = noise(vec2(p.x * 0.9 + p.y * 0.7, time * 3.0 - y * 1.6)) * noise(p * 1.3 - time * 0.4);
-  albedo *= 1.0 + raised.w * (0.55 * pour - 0.05);
+  albedo *= 1.0 + raised.w * (1.0 - torn.z) * (0.55 * pour - 0.05);
+  albedo *= 1.0 - 0.4 * crease;
+  // The hill of a giant: dark damp sand from below, pale tongues running over it.
+  albedo *= 1.0 + torn.z * (0.42 * torn.y - 0.16);
+  float cleft = 1.0 - 0.5 * torn.x * torn.z;
   vec3 c = albedo * key * lambert * sun;
 
   // Sky fill, and warm light from the bright side of the sky.
   vec3 glowFlat = normalize(vec3(glowDir.x, 0.22, glowDir.z));
   float toGlow = max(dot(N, glowFlat) * 0.5 + 0.5, 0.0);
-  float hollow = 0.62 + 0.38 * smoothstep(-14.0, 6.0, y);
+  float hollow = cleft * (0.62 + 0.38 * smoothstep(-14.0, 6.0, y));
   c += albedo * fill * (1.0 - 0.3 * sunk) * (0.35 + 0.65 * N.y * N.y) * (0.55 + 0.45 * toGlow) * hollow;
   c += albedo * bounce * toGlow * toGlow * toGlow * hollow * 1.4;
 
@@ -251,13 +272,14 @@ export function Terrain({ bake }: { bake: Bake }) {
   const wedges = useMemo(() => Array.from({ length: SECTORS }, (_, i) => wedge(i)), []);
   const material = useMemo(() => {
     const [x, z, , r] = config.terrain.stars[0];
+    surface.value = bake.surface;
     return shader({
       vertexShader,
       fragmentShader,
       side: THREE.DoubleSide,
       uniforms: {
         ...ground, ...ridge,
-        surface: { value: bake.surface },
+        surface,
         shadow: { value: bake.shadow },
         pixelAngle: { value: 0.001 },
         accentAt: { value: new THREE.Vector3(x, z, r) },

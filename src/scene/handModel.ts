@@ -90,8 +90,8 @@ void main() {
 }`;
 
 const sleeveVertex = /* glsl */ `
-uniform vec3 from, to;   // wrist, elbow
-uniform vec2 girth;      // radius at each end
+uniform vec3 from, to; // wrist, open end
+uniform vec2 girth;    // radius at each
 out vec3 vWorld, vNormal, vLocal;
 /** Strips of cloth wound around the arm, each lying over the edge of the last. */
 float wrap(float a, float v) {
@@ -99,19 +99,22 @@ float wrap(float a, float v) {
   float t = fract(turn);
   return smoothstep(0.0, 0.24, t) * (1.0 - 0.8 * t) * 0.0042 * smoothstep(1.0, 0.86, t) + 0.0018 * sin(a * 3.0 + v * 31.0);
 }
-vec3 surface(float a, float v, vec3 along, vec3 side, vec3 up) {
-  float swell = 1.0 + 0.22 * sin(3.14159 * min(v * 1.15, 1.0)); // the muscle of the forearm
-  float r = mix(girth.x, girth.y, v) * swell + wrap(a, v);
-  return mix(from, to, v) + (side * cos(a) * 0.92 + up * sin(a)) * r;
+vec3 surface(float a, float v, vec3 side, vec3 up) {
+  float swell = 1.0 + 0.16 * sin(3.14159 * v); // the muscle of the forearm
+  // The last strip hangs loose, its hem uneven.
+  float end = smoothstep(0.90, 1.0, v);
+  float r = mix(girth.x, girth.y, v) * swell + wrap(a, v) + 0.005 * end;
+  float reach = v + end * (0.022 * sin(a * 2.0 + 1.0) + 0.012 * sin(a * 5.0));
+  return mix(from, to, reach) + (side * cos(a) * 0.92 + up * sin(a)) * r;
 }
 void main() {
   vec3 along = normalize(to - from);
   vec3 side = normalize(cross(along, abs(along.y) > 0.95 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0)));
   vec3 up = cross(side, along);
   float a = position.x, v = position.y;
-  vec3 p = surface(a, v, along, side, up);
-  vec3 pa = surface(a + 0.03, v, along, side, up) - p;
-  vec3 pv = surface(a, v + 0.004, along, side, up) - p;
+  vec3 p = surface(a, v, side, up);
+  vec3 pa = surface(a + 0.03, v, side, up) - p;
+  vec3 pv = surface(a, v + 0.004, side, up) - p;
   vWorld = p;
   vNormal = normalize(cross(pv, pa));
   vLocal = vec3(a, v, wrap(a, v));
@@ -135,7 +138,10 @@ void main() {
   cloth *= mix(0.35, 1.0, smoothstep(0.0, 0.2, t) * smoothstep(1.0, 0.95, t)); // the dark gap under each edge
   float dust = smoothstep(0.35, 1.0, worn * 0.7 + 0.3 * N.y) * 0.28;
   cloth = mix(cloth, vec3(0.36, 0.31, 0.26), dust);
-  outColor = vec4(applyHaze(shade(cloth, N, vWorld, 1.0, 1.0), vWorld, cameraPosition), 1.0);
+  vec3 c = shade(cloth, N, vWorld, 1.0, 1.0);
+  // Nobody in it: dark inside.
+  if (dot(vNormal, cameraPosition - vWorld) < 0.0) c *= 0.10 * smoothstep(0.8, 1.0, v);
+  outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
 }`;
 
 /** Which joints make up each finger, thumb first, and how far each one bends when it is shut, in degrees. */
@@ -151,9 +157,21 @@ const PALM = new THREE.Vector3(-1, 0, 0);
 const [axis, along] = [new THREE.Vector3(), new THREE.Vector3()];
 const [turn, step] = [new THREE.Matrix4(), new THREE.Matrix4()];
 
+/** The thumb across a shut fist, solved so it lies on the front of the first two fingers without touching bone. */
+const THUMB = {
+  base: new THREE.Quaternion().setFromEuler(new THREE.Euler(1.748, 0.754, -0.81, "XYZ")),
+  hinge: new THREE.Vector3(-0.151, 0.700, -0.698),
+  bend: [1.362, 0.585],
+};
+const swing = new THREE.Quaternion();
+const FOREARM = 0.27;
+/** How far each finger leans when the hand is stretched forward: they come together a little. */
+const FAN = [0, 0.12, 0, -0.04, -0.14];
+
 /** Turn by `angle` about a line through `at`. */
-function about(at: THREE.Vector3, direction: THREE.Vector3, angle: number, out: THREE.Matrix4) {
-  out.makeRotationAxis(direction, angle);
+const about = (at: THREE.Vector3, direction: THREE.Vector3, angle: number, out: THREE.Matrix4) => around(at, out.makeRotationAxis(direction, angle));
+/** Moves the centre of a rotation to `at`. */
+function around(at: THREE.Vector3, out: THREE.Matrix4) {
   const m = out.elements;
   const { x, y, z } = at;
   m[12] = x - (m[0] * x + m[4] * y + m[8] * z);
@@ -171,22 +189,17 @@ export function createArm(side: 1 | -1, { geometry, joints }: HandData) {
   const p = tube.getAttribute("position");
   const uv = tube.getAttribute("uv");
   for (let i = 0; i < p.count; i++) p.setXYZ(i, uv.getX(i) * Math.PI * 2, uv.getY(i), 0);
-  const sleeve = (girth: [number, number]) => {
-    const uniforms = { from: { value: new THREE.Vector3() }, to: { value: new THREE.Vector3() }, girth: { value: new THREE.Vector2(...girth) } };
-    return { uniforms, mesh: new THREE.Mesh(tube, shader({ vertexShader: sleeveVertex, fragmentShader: sleeveFragment, side: THREE.DoubleSide, uniforms })) };
-  };
-  const lower = sleeve([0.031, 0.047]);
-  const upper = sleeve([0.05, 0.066]);
+  const sleeve = { from: { value: new THREE.Vector3() }, to: { value: new THREE.Vector3() }, girth: { value: new THREE.Vector2(0.031, 0.043) } };
 
   const group = new THREE.Group();
-  group.add(mesh, lower.mesh, upper.mesh);
+  group.add(mesh, new THREE.Mesh(tube, shader({ vertexShader: sleeveVertex, fragmentShader: sleeveFragment, side: THREE.DoubleSide, uniforms: sleeve })));
   group.traverse((o) => void (o.frustumCulled = false));
 
-  const [x, y, z, elbow, pole] = Array.from({ length: 5 }, () => new THREE.Vector3());
+  const [x, y, z] = Array.from({ length: 3 }, () => new THREE.Vector3());
   return {
     group,
-    /** Closes the fingers. `tuck` lays the thumb across them. */
-    curl(curl: Curl, tuck: number) {
+    /** Closes the fingers. `tuck` swings the thumb in front of the palm, `lay` wraps it around a closed fist, `spread` lines the fingers and thumb up, in radians. */
+    curl(curl: Curl, tuck: number, lay = 0, spread = 0) {
       bones[0].identity();
       FINGERS.forEach((f, i) => {
         turn.identity();
@@ -194,19 +207,34 @@ export function createArm(side: 1 | -1, { geometry, joints }: HandData) {
           const next = joints[f.joints[Math.min(k + 1, f.joints.length - 1)]];
           along.subVectors(next, joints[j]);
           if (along.lengthSq() > 0) axis.crossVectors(along.normalize(), PALM).normalize();
-          if (i === 0 && k === 0) {
-            // The thumb first swings in front of the palm.
-            about(joints[j], along.set(0, 1, 0), tuck * 0.95, step);
+          let bend = f.bend[k] * curl[i];
+          if (i === 0) {
+            if (k === 0) {
+              // The thumb first swings in front of the palm.
+              about(joints[j], along.set(0, 1, 0), tuck * 0.95 * (1 - lay), step);
+              turn.multiply(step);
+              about(joints[j], PALM, spread, step); // out of the way, but up along the others
+              turn.multiply(step);
+              step.makeRotationFromQuaternion(swing.identity().slerp(THUMB.base, lay));
+              turn.multiply(around(joints[j], step));
+            } else if (k < 3) {
+              about(joints[j], THUMB.hinge, THUMB.bend[k - 1] * lay, step);
+              turn.multiply(step);
+            }
+            bend *= 1 - lay;
+          }
+          if (i > 0 && k === 1 && spread) {
+            about(joints[j], PALM, FAN[i] * spread, step);
             turn.multiply(step);
           }
-          about(joints[j], axis, (f.bend[k] * curl[i] * Math.PI) / 180, step);
+          about(joints[j], axis, (bend * Math.PI) / 180, step);
           turn.multiply(step);
           bones[j].copy(turn);
         });
       });
     },
-    /** Puts the wrist at `wrist`, fingers towards `fingers`, palm facing `palm`, and an arm behind it. */
-    place(wrist: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3, shoulder: THREE.Vector3) {
+    /** Puts the wrist at `wrist`, fingers towards `fingers`, palm facing `palm`, and the forearm towards `fore`. There is no more of the arm than that. */
+    place(wrist: THREE.Vector3, fingers: THREE.Vector3, palm: THREE.Vector3, fore: THREE.Vector3) {
       y.copy(fingers).normalize().negate();
       x.copy(palm).multiplyScalar(-1);
       x.addScaledVector(y, -x.dot(y)).normalize();
@@ -217,22 +245,9 @@ export function createArm(side: 1 | -1, { geometry, joints }: HandData) {
       const m = mesh.matrix.makeBasis(x, y, z);
       m.setPosition(wrist.x - (x.x * j.x + y.x * j.y + z.x * j.z), wrist.y - (x.y * j.x + y.y * j.y + z.y * j.z), wrist.z - (x.z * j.x + y.z * j.y + z.z * j.z));
 
-      // Two bones from shoulder to wrist, the elbow hanging down and out.
-      const reach = wrist.distanceTo(shoulder);
-      const grow = Math.max(1, reach / 0.57);
-      const [a, b] = [0.3 * grow, 0.28 * grow];
-      const d = Math.min(reach, (a + b) * 0.999);
-      const k = (a * a - b * b + d * d) / (2 * d);
-      const out = Math.sqrt(Math.max(a * a - k * k, 0));
-      elbow.subVectors(wrist, shoulder).normalize();
-      pole.set(side * 0.55, -1, 0.25);
-      pole.addScaledVector(elbow, -pole.dot(elbow)).normalize();
-      elbow.multiplyScalar(k).add(shoulder).addScaledVector(pole, out);
       // The sleeve starts inside the cuff.
-      lower.uniforms.from.value.copy(wrist).addScaledVector(y, -0.012);
-      lower.uniforms.to.value.copy(elbow);
-      upper.uniforms.from.value.copy(elbow);
-      upper.uniforms.to.value.copy(shoulder);
+      sleeve.from.value.copy(wrist).addScaledVector(y, -0.012);
+      sleeve.to.value.copy(fore).setLength(FOREARM).add(wrist);
     },
   };
 }

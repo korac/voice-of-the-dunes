@@ -44,7 +44,7 @@ export function listen(canvas: HTMLElement) {
     pointer.held = 0;
   };
   const up = () => {
-    if (pointer.down && pointer.held < config.round.plantHold && pointer.sand) strike(pointer.sand);
+    if (pointer.down && pointer.held < config.round.plantHold && pointer.sand) strike(pointer.sand, pointer.held);
     pointer.down = false;
   };
   const cancel = () => (pointer.down = false);

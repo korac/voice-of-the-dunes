@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { useFrame } from "@react-three/fiber";
-import * as THREE from "three";
 import { config } from "../config";
-import { nearness, onRound, round } from "../game/round";
+import { nearness, onRound, round, strikeTime } from "../game/round";
 import { height } from "../terrain/height";
+import { creatureFacing, creatureHead } from "./creatureModel";
 import { clearGround, ground, mark, swellAt } from "./ground";
 import { grains, puffs, type Speck } from "./particles";
-import { ridgeSize } from "./ridge";
+import { hillAt, ridgeReach, ridgeSize } from "./ridge";
 
 const S = config.strike;
 const between = (a: number, b: number) => a + (b - a) * Math.random();
@@ -60,12 +60,104 @@ const plume = rate();
 const wake = rate();
 const spray = rate();
 const dance = rate();
+const skirt = rate();
+
+/** Metres back from the head and beside it, and the seconds left, of the places where a giant's hill spouts right now. */
+const spouts = Array.from({ length: 7 }, () => ({ back: 0, side: 0, left: 0, power: 0 }));
+
+/** A giant's hill smokes all over: spouts along the crest, sand pouring down the sides, a cloud rolling at its foot. */
+function followHill(dt: number) {
+  const c = round.creature!;
+  const size = ridgeSize(c.length);
+  const k = ridgeReach(size);
+  const wide = config.approach.ridge.width * 1.3 * size;
+  // Up close fewer are enough.
+  const up = (1 - c.deep) * Math.min(1, (round.phase === "strike" ? 9 : round.time) / 3) * Math.min(1, 0.45 + c.distance / 700);
+  const speed = c.path.rise / config.approach.giant.seconds;
+  /** Puts a speck on the hill and returns which way is forward. */
+  const place = (s: Speck, back: number, side: number) => {
+    const [x, z] = c.path.at(c.s - back);
+    const [bx, bz] = c.path.at(c.s - back - 6);
+    const l = Math.max(Math.hypot(x - bx, z - bz), 0.01);
+    const [dx, dz] = [(x - bx) / l, (z - bz) / l];
+    s.x = x - dz * side;
+    s.z = z + dx * side;
+    s.y = height(s.x, s.z) + hillAt(back, side, size);
+    return [dx, dz] as const;
+  };
+  for (const spout of spouts) {
+    if ((spout.left -= dt) > 0) continue;
+    spout.back = k * between(-4, 34);
+    spout.side = wide * between(-0.75, 0.75);
+    spout.left = between(0.4, 1.5);
+    spout.power = between(0.4, 1) ** 2;
+  }
+  puffs.emit(plume(170 * up, dt), (s) => {
+    const spout = spouts[Math.floor(Math.random() * spouts.length)];
+    const loose = Math.random() < 0.45;
+    const back = loose ? k * (-7 + 60 * Math.random() ** 1.6) : spout.back + between(-0.06, 0.06) * wide;
+    const side = loose ? wide * between(-1, 1) : spout.side + between(-0.06, 0.06) * wide;
+    const [dx, dz] = place(s, back, side);
+    const power = loose ? 0.12 : spout.power;
+    s.floor = s.y - 1;
+    const v = between(0.1, 0.5) * speed;
+    s.vx = dx * v + between(-2, 2);
+    s.vz = dz * v + between(-2, 2);
+    s.vy = wide * power * between(0.12, 0.75);
+    s.weight = loose ? 0.02 : 0.12;
+    s.life = between(1.8, 3.6);
+    s.size = wide * between(0.18, 0.4);
+    s.strength = between(0.5, 0.95);
+  });
+  // Down the sides and the front, close over the sand.
+  puffs.emit(spray(85 * up, dt), (s) => {
+    const back = k * between(-9, 40);
+    const side = wide * between(0.25, 0.85) * (Math.random() < 0.5 ? -1 : 1);
+    const run = wide * between(0.25, 0.5);
+    const ahead = back < k * 6 ? 1 : 0;
+    place(s, back - ahead * run, side * (1 + (1 - ahead) * 0.6));
+    const low = s.y;
+    const [dx, dz] = place(s, back, side);
+    s.life = between(1.8, 3.2);
+    s.floor = Math.min(low, s.y) - 1;
+    const out = (Math.sign(side) * (1 - ahead) * run) / 1.4;
+    const on = (ahead * run) / 1.4;
+    s.vx = dx * on - dz * out;
+    s.vz = dz * on + dx * out;
+    s.vy = (Math.min(low, s.y) - s.y) / 1.4;
+    s.weight = 0.03;
+    s.size = wide * between(0.18, 0.36);
+    s.strength = between(0.35, 0.65);
+  });
+  puffs.emit(skirt(34 * up, dt), (s) => {
+    const a = between(-1.9, 1.9);
+    const [dx, dz] = place(s, k * 4 - Math.cos(a) * k * 19, Math.sin(a) * wide * 1.35);
+    s.floor = s.y;
+    s.vx = dx * speed * 0.8 - dz * Math.sin(a) * 7;
+    s.vz = dz * speed * 0.8 + dx * Math.sin(a) * 7;
+    s.vy = between(0.5, 4);
+    s.weight = 0.02;
+    s.life = between(2, 4);
+    s.size = wide * between(0.28, 0.55);
+    s.strength = between(0.35, 0.6);
+  });
+  puffs.emit(wake(14 * up, dt), (s) => {
+    place(s, k * between(25, 110), wide * between(-1.1, 1.1));
+    s.floor = s.y;
+    s.vx = s.vz = 0;
+    s.vy = between(1, 5);
+    s.weight = 0;
+    s.life = between(4, 7);
+    s.size = wide * between(0.16, 0.4);
+    s.strength = 0.2;
+  });
+}
 
 /** Dust boiling off the moving ridge, and sand sliding down behind it. */
 function followRidge(dt: number) {
   const c = round.creature!;
   const size = ridgeSize(c.length);
-  const up = 1 - c.deep;
+  const up = (1 - c.deep) * (1 - 0.6 * c.strike.out(strikeTime() ?? 0));
   const rise = Math.min(1, round.time / 2);
   const wide = config.approach.ridge.width * size;
   const on = (back: number, side: number) => {
@@ -131,7 +223,7 @@ function danceSand(near: number, dt: number) {
     const r = between(0.7, 5);
     s.x = Math.sin(a) * r;
     s.z = -Math.cos(a) * r;
-    s.floor = height(s.x, s.z);
+    s.floor = height(s.x, s.z) + swellAt(s.x, s.z);
     s.y = s.floor + 0.003;
     s.vx = between(-0.1, 0.1);
     s.vz = between(-0.1, 0.1);
@@ -143,123 +235,165 @@ function danceSand(near: number, dt: number) {
   });
 }
 
-/** The moment tonnes of sand go up: a wall of dust, and heavy sand thrown clear of it. */
-function erupt(x: number, z: number, R: number, force: number) {
-  const y = height(x, z);
-  puffs.emit(Math.round(120 * force), (s, i) => {
-    const a = Math.random() * Math.PI * 2;
-    const low = i % 3 > 0;
-    s.x = x + Math.cos(a) * R * between(0.7, 1.4);
-    s.z = z + Math.sin(a) * R * between(0.7, 1.4);
-    s.floor = y - 1;
-    s.y = y + between(0, 0.4) * R;
-    const out = R * (low ? between(0.8, 2.6) : between(0.1, 0.8));
-    s.vx = Math.cos(a) * out;
-    s.vz = Math.sin(a) * out;
-    s.vy = R * (low ? between(0.2, 1.1) : between(1.2, 4.2));
-    s.weight = low ? 0.02 : 0.1;
-    s.delay = Math.random() * 0.35;
-    s.life = between(2.4, 5.5);
-    s.size = R * between(0.55, 1.3);
-    s.strength = between(0.22, 0.5) * force;
-  });
-  grains.emit(Math.round(2600 * force), (s) => {
-    const a = Math.random() * Math.PI * 2;
-    const out = Math.pow(Math.random(), 0.6);
-    s.x = x + Math.cos(a) * R * between(0.5, 1.2);
-    s.z = z + Math.sin(a) * R * between(0.5, 1.2);
-    s.floor = height(s.x, s.z) - 2;
-    s.y = y + 0.2;
-    s.vx = Math.cos(a) * out * R * 1.7;
-    s.vz = Math.sin(a) * out * R * 1.7;
-    s.vy = Math.sqrt(R) * between(1, 8.5) * (1.1 - 0.5 * out);
-    s.weight = 1;
-    s.delay = Math.random() * 0.25;
-    s.life = between(1.6, 3.8);
-    s.size = between(0.02, 0.1) * Math.sqrt(R / 5);
-    s.strength = between(0.4, 0.9);
-  });
-}
-
 const curtain = rate();
 const veil = rate();
 const rain = rate();
 const linger = rate();
-const near = new THREE.Vector3();
+const cloud = rate();
+const bow = rate();
+const roll = rate();
 
-/** While it is out: sand pouring off the body, and what was thrown up coming down on the player. */
-function followStrike(before: number, t: number, dt: number) {
+/** While it is out: the bank of sand it ploughs up, what pours off its lip, and the cloud it drags along. */
+function followStrike(t: number, dt: number) {
   const { strike, ending } = round.creature!;
-  const { radius: R, out, back, surface } = strike;
-  const crossed = (at: number) => before < at && t >= at;
+  const R = strike.radius;
   if (ending === "below") {
-    // Sand running down the funnel, and off the rim as it rises.
-    grains.emit(rain(t < S.below ? 1500 : 0, dt), (s) => {
+    // First it only dances and smokes, everywhere at once.
+    const u = R / 10;
+    puffs.emit(linger(t < S.fall ? 26 * Math.min(1, t) : 0, dt), (s) => {
       const a = Math.random() * Math.PI * 2;
-      const r = R * between(0.35, 1.05);
+      const r = between(5, 60);
       s.x = Math.cos(a) * r;
       s.z = Math.sin(a) * r;
-      s.y = height(s.x, s.z) + swellAt(s.x, s.z) + between(0, 1) * (r > R * 0.9 ? R * 0.6 : 0.3);
+      s.floor = height(s.x, s.z) + swellAt(s.x, s.z);
+      s.y = s.floor + between(0, 0.6);
+      s.vx = between(-1.5, 1.5);
+      s.vz = between(-1.5, 1.5);
+      s.vy = between(0.2, 1.4);
+      s.weight = 0.02;
+      s.life = between(1, 2.4);
+      s.size = between(0.06, 0.16) * r;
+      s.strength = 0.2;
+    });
+    // Then it runs together at the player, and down.
+    grains.emit(curtain(t > 1.5 && t < S.fall + 1.5 ? 1400 : 0, dt), (s) => {
+      const a = Math.random() * Math.PI * 2;
+      const r = between(0.6, 9);
+      s.x = Math.cos(a) * r;
+      s.z = Math.sin(a) * r;
+      s.floor = height(s.x, s.z) + swellAt(s.x, s.z) - 0.02;
+      s.y = s.floor + between(0.02, 0.08);
+      const pull = between(0.3, 1.1) * Math.sqrt(r);
+      s.vx = -Math.cos(a) * pull;
+      s.vz = -Math.sin(a) * pull;
+      s.vy = between(0, 0.9);
+      s.weight = 1;
+      s.life = between(0.4, 0.8);
+      s.size = between(0.002, 0.006) * (1 + r * 0.3);
+      s.strength = 0.85;
+    });
+    // Sand running down the funnel, and off the rim as it opens.
+    const falling = t > S.fall - 0.8 && t < S.below;
+    grains.emit(rain(falling ? 2200 : 0, dt), (s) => {
+      const a = Math.random() * Math.PI * 2;
+      const r = R * between(0.12, 1.05);
+      s.x = Math.cos(a) * r;
+      s.z = Math.sin(a) * r;
+      s.y = height(s.x, s.z) + swellAt(s.x, s.z) + between(0, 1) * u;
       s.floor = s.y - R;
-      s.vx = -Math.cos(a) * between(1, 4);
-      s.vz = -Math.sin(a) * between(1, 4);
-      s.vy = between(0, 1.5);
-      s.weight = 0.8;
-      s.life = between(0.8, 1.6);
-      s.size = between(0.008, 0.03);
+      s.vx = -Math.cos(a) * between(1, 4) * u * 0.6;
+      s.vz = -Math.sin(a) * between(1, 4) * u * 0.6;
+      s.vy = between(-1, 1) * u;
+      s.weight = 1;
+      s.life = between(0.9, 2.2);
+      s.size = between(0.01, 0.05) * u;
       s.strength = 0.8;
     });
-    puffs.emit(veil(t < S.below - 0.5 ? 22 : 0, dt), (s) => {
+    puffs.emit(veil(falling && t < S.below - 1 ? 26 : 0, dt), (s) => {
       const a = Math.random() * Math.PI * 2;
-      s.x = Math.cos(a) * R * 0.95;
-      s.z = Math.sin(a) * R * 0.95;
-      s.y = height(s.x, s.z) + 0.5;
-      s.floor = s.y - R * 0.6;
-      s.vx = -Math.cos(a) * R * 0.25;
-      s.vz = -Math.sin(a) * R * 0.25;
-      s.vy = between(0, 2);
-      s.weight = 0.06;
-      s.life = between(1.4, 2.8);
-      s.size = R * between(0.3, 0.6);
-      s.strength = 0.22;
+      s.x = Math.cos(a) * R * between(0.75, 1);
+      s.z = Math.sin(a) * R * between(0.75, 1);
+      s.y = height(s.x, s.z) + swellAt(s.x, s.z) + 0.05 * R;
+      s.floor = s.y - R * 0.8;
+      s.vx = -Math.cos(a) * R * 0.12;
+      s.vz = -Math.sin(a) * R * 0.12;
+      s.vy = -between(0, 0.15) * R;
+      s.weight = 0.1;
+      s.life = between(1.6, 3.2);
+      s.size = R * between(0.1, 0.3);
+      s.strength = 0.28;
     });
     return;
   }
 
-  if (crossed(S.breach - 0.12)) erupt(out.x, out.z, R, 1);
-  if (back && crossed(strike.dive)) erupt(back.x, back.z, R, 0.75);
-  const head = strike.head(t);
-  const shown = Math.min(head - surface, back ? R * 9 : R * 8);
-  if (shown > 0 && t < S[ending]) {
-    const from = (s: Speck, spread: number) => {
-      strike.at(head - Math.random() * shown, near);
-      const a = Math.random() * Math.PI * 2;
-      s.x = near.x + Math.cos(a) * R * spread;
-      s.z = near.z + Math.sin(a) * R * spread;
-      s.y = near.y - Math.random() * R * 0.8;
-      s.floor = height(s.x, s.z);
-      s.vx = Math.cos(a) * between(0.2, 2.5);
-      s.vz = Math.sin(a) * between(0.2, 2.5);
-    };
-    const thin = Math.min(1, 1.3 - (t - S.breach) * 0.25);
-    grains.emit(curtain(3000 * thin, dt), (s) => {
-      from(s, between(0.9, 1.1));
-      s.vy = between(-3, 2);
+  const passed = ending === "missed" ? Math.max(0, t - strike.close) : 0;
+  const force = strike.out(t) * Math.max(0, 1 - passed / 2.6);
+  // Dust is carried along, and thins out right in front of the player.
+  const speed = (strike.head(t + 0.05) - strike.head(t)) * 20;
+  const near = Math.max(0, Math.min(1, Math.hypot(creatureHead.x, creatureHead.z) / (R * 1.6) - 1.2));
+  const { x: hx, y: hy, z: hz } = creatureHead;
+  const [fx, fz] = [creatureFacing.x, creatureFacing.z];
+  /** A place `ahead` of the lip, at `angle` around it (0 is the top), `out` radii from the middle. */
+  const place = (s: Speck, ahead: number, angle: number, out: number) => {
+    const across = Math.sin(angle) * out * R;
+    s.x = hx + fx * ahead + fz * across;
+    s.z = hz + fz * ahead - fx * across;
+    s.y = hy + Math.cos(angle) * out * R;
+    s.floor = height(s.x, s.z) + swellAt(s.x, s.z);
+    s.y = Math.max(s.y, s.floor + 0.2);
+    return across / R;
+  };
+  if (t < S[ending]) {
+    // The bank in front of the lower lip boils and jumps.
+    grains.emit(bow(3200 * force, dt), (s) => {
+      const across = place(s, R * between(0.05, 0.6), Math.PI * between(0.55, 1.45), 1);
+      s.y = s.floor + between(0, 0.12) * R;
+      const push = between(1, 5.5) + speed * 0.8;
+      s.vx = fx * push + fz * across * between(1, 6);
+      s.vz = fz * push - fx * across * between(1, 6);
+      s.vy = between(1.5, 8) * Math.sqrt(R / 8);
       s.weight = 1;
-      s.life = between(1.2, 2.6);
-      s.size = between(0.02, 0.08);
-      s.strength = 0.6;
+      s.life = between(0.8, 1.9);
+      s.size = between(0.02, 0.09) * Math.min(1, Math.hypot(s.x, s.z) / 26);
+      s.strength = between(0.5, 0.9);
     });
-    puffs.emit(veil(34 * thin, dt), (s) => {
-      from(s, 0.95);
-      s.vy = between(-4, -1);
-      s.weight = 0.14;
-      s.life = between(1.4, 2.8);
-      s.size = R * between(0.3, 0.7);
-      s.strength = 0.2;
+    puffs.emit(roll(110 * force, dt), (s) => {
+      const across = place(s, R * between(0.0, 0.5), Math.PI * between(0.5, 1.5), 1.05);
+      s.y = s.floor + between(0, 0.1) * R;
+      const push = between(0, 3) + speed * 1.2;
+      s.vx = fx * push + fz * across * R * 0.7;
+      s.vz = fz * push - fx * across * R * 0.7;
+      s.vy = R * between(0.05, 0.45);
+      s.weight = 0.03;
+      s.life = between(0.8, 1.8);
+      s.size = R * between(0.16, 0.42);
+      s.strength = between(0.5, 0.95) * near;
+    });
+    // Sand that lay on it slides over the edge of the lip.
+    const shed = Math.max(0, 1 - Math.max(0, t - S.shown) / 1.6);
+    grains.emit(curtain(3400 * force * shed, dt), (s) => {
+      place(s, R * between(-0.02, 0.05), between(-1.5, 1.5), between(0.93, 1.03));
+      s.vx = fx * between(0, 1.5);
+      s.vz = fz * between(0, 1.5);
+      s.vy = between(-2, 0.5);
+      s.weight = 0.9;
+      s.life = between(0.7, 1.7);
+      s.size = between(0.02, 0.08) * Math.min(1, Math.hypot(s.x, s.z) / 26);
+      s.strength = 0.8;
+    });
+    puffs.emit(veil(20 * force * shed, dt), (s) => {
+      place(s, -R * between(0, 0.2), between(-1.6, 1.6), between(0.98, 1.05));
+      s.vx = s.vz = 0;
+      s.vy = -between(1, 4);
+      s.weight = 0.1;
+      s.life = between(0.8, 1.6);
+      s.size = R * between(0.15, 0.35);
+      s.strength = 0.3;
+    });
+    // The cloud stands up behind the rim and frames the mouth.
+    puffs.emit(cloud(120 * force, dt), (s) => {
+      const across = place(s, -R * between(0.25, 2.6), between(-1.75, 1.75), between(0.95, 1.3));
+      const rise = (s.y - hy) / R;
+      s.vx = fz * across * R * between(0.3, 0.9) + fx * speed * 0.7;
+      s.vz = -fx * across * R * between(0.3, 0.9) + fz * speed * 0.7;
+      s.vy = R * between(0.15, 0.75) * (0.6 + Math.max(0, rise));
+      s.weight = 0.01;
+      s.life = between(2, 4.4);
+      s.size = R * between(0.5, 1.25);
+      s.strength = between(0.5, 0.95);
     });
   }
-  if (back && t > strike.dive) {
+  if (passed > 0.4) {
     // The air stays thick for a while over the place it left.
     puffs.emit(linger(13, dt), (s) => {
       const a = between(-1.1, 1.1);
@@ -277,8 +411,9 @@ function followStrike(before: number, t: number, dt: number) {
       s.strength = 0.2;
     });
   }
-  // It rains sand on the player for a while after the breach.
-  const fall = t > S.breach + 0.7 && t < S[ending] + 0.8 ? Math.min(1, (t - S.breach - 0.7) * 1.5) * Math.min(1, (S[ending] + 0.8 - t) * 0.8) : 0;
+  // It rains sand on the player as it comes close.
+  const until = strike.close + 1.8;
+  const fall = t > S.shown && t < until ? Math.min(1, t - S.shown) * Math.min(1, (until - t) * 0.7) : 0;
   grains.emit(rain(1500 * fall, dt), (s) => {
     const a = Math.random() * Math.PI * 2;
     const r = between(0.5, 6);
@@ -316,8 +451,8 @@ export function Dust() {
         }
         if (e.type === "beat") {
           const { x, z } = round.device!;
-          ground.wave.value.set(x, z, 0, e.strength);
-          kick(x, z, 0.1, 0.22 + 0.3 * e.strength);
+          ground.wave.value.set(x, z, 0, 1);
+          kick(x, z, 0.1, 0.52);
         }
       }),
     [],
@@ -325,11 +460,11 @@ export function Dust() {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.1);
     ground.wave.value.z += dt;
-    if (round.phase === "strike") followStrike(round.time - dt, round.time, dt);
-    if (round.phase === "approach") {
-      followRidge(dt);
-      danceSand(nearness(), dt);
-    }
+    const t = strikeTime();
+    if (t !== null && (t > 0 || round.creature!.strike.out(t) > 0)) followStrike(t, dt);
+    const giant = round.phase === "strike" && round.creature!.ending === "below";
+    if (round.phase === "approach" || (giant && t! < 1)) (round.creature!.ending === "below" ? followHill : followRidge)(dt);
+    if (round.phase === "approach" || (giant && t! < S.fall)) danceSand(nearness(), dt);
     grains.update();
     puffs.update();
   });

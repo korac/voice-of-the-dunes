@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
 import { listen, pointer, updateControls } from "../game/controls";
-import { debug, nearness, round } from "../game/round";
+import { debug, drowned, nearness, round, strikeTime } from "../game/round";
 import { reducedMotion } from "../state";
 import { groundY } from "../terrain/bake";
 import { height, noise } from "../terrain/height";
@@ -26,28 +26,34 @@ function leanTarget(out: THREE.Vector3) {
 }
 
 const S = config.strike;
+/** Degrees from the middle of the screen. */
+const IN_VIEW = 25;
 const target = new THREE.Vector3();
 
-/** What nobody could look away from, and how strongly it pulls the eyes there, 0 to 1. */
+/** What nobody could look away from, how strongly it pulls the eyes there, and how firmly it is kept in view, 0 to 1. */
 function gaze(eye: THREE.Vector3) {
   const c = round.creature;
-  if (round.phase !== "strike" || !c || !round.device) return null;
-  const t = round.time;
+  const t = strikeTime();
+  if (t === null || !c || !round.device) return null;
   const { strike, ending } = c;
-  const R = strike.radius;
   if (ending === "below") {
-    // Down at the sand giving way, then up at what closes overhead.
+    if (t < 0) {
+      // At the hill of sand that comes rolling in, as long as there is one.
+      const left = 1 - ramp(t, -1.5, 0);
+      target.set(c.x, height(c.x, c.z) + strike.radius * 0.3, c.z).sub(eye);
+      return { yaw: Math.atan2(-target.x, -target.z), pitch: Math.atan2(target.y, Math.hypot(target.x, target.z)), pull: 0.5 * ramp(t, -14, -7) * left, turn: ramp(t, -29, -22) * left };
+    }
+    // Down at the sand that swallows the legs, out over it as it slides away, at what stands up around it, then at what closes overhead.
     const { x, z } = round.device;
-    const up = ramp(t, 1.1, S.below - 1.1);
-    return { yaw: Math.atan2(-x, -z), pitch: lerp(-0.45, 1.32, up), pull: ramp(t, 0.1, 0.8) };
+    const out = ramp(t, 2.4, S.drown[1] - 0.6);
+    return { yaw: Math.atan2(-x, -z), pitch: lerp(lerp(lerp(-0.42, -0.02, out), 0.5, ramp(t, S.fall - 0.2, S.fall + 1.2)), 1.3, ramp(t, S.fall + 1.9, S.below - 1.4)), pull: 0.9 * ramp(t, 0.2, 1.2), turn: 0 };
   }
-  const { out, back } = strike;
-  target.set(out.x, height(out.x, out.z) + R * 0.4, out.z);
-  target.lerp(creatureHead, ramp(t, S.breach - 0.1, S.breach + 0.35));
-  if (back) target.lerp(new THREE.Vector3(back.x, height(back.x, back.z) + R * 0.5, back.z), ramp(t, strike.dive - 0.5, strike.dive + 0.2));
-  target.sub(eye);
-  const pull = 0.92 * ramp(t, 0.1, 0.8) * (back ? 1 - ramp(t, S.missed, S.missed + 1.5) : 1);
-  return { yaw: Math.atan2(-target.x, -target.z), pitch: Math.atan2(target.y, Math.hypot(target.x, target.z)), pull };
+  if (t < -config.approach.emerge + 0.5) target.set(c.x, height(c.x, c.z), c.z).sub(eye);
+  else target.copy(creatureHead).sub(eye);
+  // Follows one that passes until it is well to the side, then lets go.
+  const left = ending === "missed" ? 1 - ramp(t, strike.close + 0.5, strike.close + 2.2) : 1;
+  const pull = (0.45 * ramp(t, -7.5, -3.5) + 0.45 * ramp(t, -0.5, 1.5)) * left;
+  return { yaw: Math.atan2(-target.x, -target.z), pitch: Math.atan2(target.y, Math.hypot(target.x, target.z)), pull, turn: ramp(t, -12, -7) * left };
 }
 
 export function CameraRig() {
@@ -64,7 +70,9 @@ export function CameraRig() {
     let pitch = -ease(pointer.y) * C.lookPitch;
     const g = gaze(camera.position);
     if (g) {
-      yaw = lerp(yaw, radToDeg(g.yaw), g.pull);
+      const to = radToDeg(g.yaw);
+      // Something coming from the side turns the head until it is in view.
+      yaw = lerp(yaw, to, Math.max(g.pull, g.turn * (1 - IN_VIEW / Math.max(Math.abs(to - yaw), IN_VIEW))));
       pitch = lerp(pitch, radToDeg(g.pitch) - C.restPitch, g.pull);
     }
     const follow = g ? lerp(C.lookDamping, 6.5, g.pull) : C.lookDamping;
@@ -73,7 +81,7 @@ export function CameraRig() {
     leanTarget(l.to);
     for (const k of ["x", "y", "z"] as const) l.lean[k] = damp(l.lean[k], l.to[k], round.fist ? 9 : 3.2, dt);
     const breath = reducedMotion() ? 0 : Math.sin((clock.elapsedTime / C.breathPeriod) * Math.PI * 2);
-    camera.position.set(0, groundY + C.eyeHeight + breath * C.breathHeight + swellAt(0, 0), 0).add(l.lean);
+    camera.position.set(0, groundY + C.eyeHeight + breath * C.breathHeight + swellAt(0, 0) - S.drowned * drowned(), 0).add(l.lean);
     camera.rotation.set(rad(C.restPitch + l.pitch + breath * C.breathPitch), rad(l.yaw), 0, "YXZ");
     const shake = reducedMotion() ? 0 : Math.pow(nearness(), 2.2);
     if (shake > 0.001) {
