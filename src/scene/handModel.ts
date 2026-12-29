@@ -86,6 +86,9 @@ void main() {
   float dust = smoothstep(0.45, 0.8, grain * 0.5 + 0.5 * hideNoise(q * 0.05 + 7.0)) * 0.35;
   albedo = mix(albedo, vec3(0.36, 0.31, 0.26), dust * (0.5 + 0.5 * max(N.y, 0.0)));
   vec3 c = shade(albedo, N, vWorld, mix(0.62, 1.0, max(bound, dust)), 1.0);
+  // The model is closed at the wrist. That shows when it bends, and should look like an open cuff.
+  vec3 face = normalize(cross(dFdx(vLocal), dFdy(vLocal)));
+  c *= 1.0 - 0.94 * smoothstep(0.6, 0.8, abs(face.y)) * step(30.0, p.y);
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
 }`;
 

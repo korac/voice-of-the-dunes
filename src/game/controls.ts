@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { unlockAudio } from "../audio";
 import { config } from "../config";
 import { hitSand } from "../scene/ground";
+import { useStore } from "../state";
 import { height } from "../terrain/height";
 import { withinReach, type Point } from "./resonance";
 import { begin, plant, round, strike } from "./round";
@@ -25,10 +26,12 @@ const closest = new THREE.Vector3();
 const foot = new THREE.Vector3();
 const head = new THREE.Vector3();
 
-/** Starts a round from the title or the result. Must run inside a click or key press. */
+/** Enters the title, or starts a round from there or from the result. Must run inside a click or key press. */
 export function start() {
+  const { entered } = useStore.getState();
   unlockAudio();
-  begin();
+  if (round.phase === "title" && !entered) useStore.setState({ entered: true });
+  else begin();
 }
 
 export function listen(canvas: HTMLElement) {

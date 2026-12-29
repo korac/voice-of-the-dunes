@@ -3,18 +3,25 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { mergeGeometries, toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { config } from "../config";
-import { deviceStands, drowned, round } from "../game/round";
+import { crank, deviceStands, drowned, round } from "../game/round";
+import { song } from "../song";
 import { height } from "../terrain/height";
 import { ground, swellAt } from "./ground";
 import { shader, solidGLSL, warmingUp } from "./shader";
 
 const H = config.device.height;
-/** How far the hammer lifts before it drops. */
-export const LIFT = 0.085;
+/** The parts are modelled 0.56 tall. */
+const SCALE = H / 0.56;
+/** How far the hammer lifts before it drops, and how far out of the sand the whole thing starts. */
+export const LIFT = 0.085 * SCALE;
+const PUSH = 0.24 * SCALE;
 /** Where the foot of the shaft is, and how it leans, for the hands that hold it. */
 export const standing = { at: new THREE.Vector3(), lean: new THREE.Quaternion() };
 const UP = new THREE.Vector3(0, 1, 0);
 const axis = new THREE.Vector3();
+const [mouth, along, held] = [0, 1, 2].map(() => new THREE.Vector3());
+/** Seconds it can still be seen in the mouth. */
+const EATEN = 0.9;
 
 /** A ring of blocks with narrow gaps, extruded upwards from y0 to y1. */
 function cog(blocks: number, gap: number, inner: number, outer: number, y0: number, y1: number, bevel: number, taper = 1) {
@@ -49,7 +56,7 @@ const join = (parts: THREE.BufferGeometry[]) =>
     return g;
   }));
 
-/** Stays put: shaft, threads, tapered body and the toothed collar. */
+/** Stays put: shaft, threads and tapered body. */
 function basePart() {
   const threads: [number, number][] = [[0.052, 0.084]];
   for (let i = 0; i < 6; i++) threads.push([0.062, 0.088 + i * 0.0105], [0.0625, 0.0925 + i * 0.0105], [0.056, 0.0955 + i * 0.0105]);
@@ -59,9 +66,15 @@ function basePart() {
     cog(9, 0.2, 0.052, 0.088, 0.152, 0.262, 0.003, 0.7),
     lathe([[0.063, 0.15], [0.067, 0.168], [0.05, 0.17]]),
     lathe([[0.05, 0.248], [0.0865, 0.25], [0.089, 0.262], [0.098, 0.268], [0.1, 0.274], [0.06, 0.274]]),
+    lathe([[0.024, 0.27], [0.024, 0.42]]), // the rod the hammer rides on
+  ]);
+}
+
+/** The toothed ring that winds the spring. */
+function ringPart() {
+  return join([
     cog(30, 0.34, 0.09, 0.1035, 0.27, 0.292, 0.0018),
     lathe([[0.06, 0.289], [0.1005, 0.289], [0.1045, 0.293], [0.1045, 0.306], [0.1, 0.311], [0.034, 0.311], [0.034, 0.3]]),
-    lathe([[0.024, 0.3], [0.024, 0.42]]), // the rod the hammer rides on
   ]);
 }
 
@@ -110,7 +123,8 @@ void main() {
 
 /** Where the hammer is, 0 down to 1 fully lifted, this long after winding. */
 function lift(t: number) {
-  const { every, first } = config.device;
+  const { first } = config.device;
+  const { every } = song;
   const until = first - t > 0 ? first - t : every - ((t - first) % every);
   // Climbs steadily, hangs, then the spring lets go and it falls in a tenth of a second.
   const rise = t < first ? 1 : Math.min(Math.max((every - until - 0.12) / (every - 0.45), 0), 1);
@@ -121,8 +135,9 @@ function lift(t: number) {
 export function Device() {
   const group = useRef<THREE.Group>(null);
   const hammer = useRef<THREE.Mesh>(null);
-  const { base, top, material } = useMemo(
-    () => ({ base: basePart(), top: hammerPart(), material: shader({ vertexShader, fragmentShader, side: THREE.DoubleSide }) }),
+  const ring = useRef<THREE.Mesh>(null);
+  const { base, collar, top, material } = useMemo(
+    () => ({ base: basePart(), collar: ringPart(), top: hammerPart(), material: shader({ vertexShader, fragmentShader, side: THREE.DoubleSide }) }),
     [],
   );
 
@@ -130,7 +145,7 @@ export function Device() {
     const g = group.current!;
     const d = round.device;
     const c = round.creature;
-    const taken = !deviceStands();
+    const taken = !deviceStands(-EATEN);
     g.visible = (!!d && !taken) || warmingUp();
     if (!d || taken) {
       ground.post.value.z = 0;
@@ -140,29 +155,43 @@ export function Device() {
     // Pushed down into the sand by both hands.
     const sunk = round.phase === "wind" ? THREE.MathUtils.smootherstep(round.time, 0.05, 0.6) : 1;
     const y = height(d.x, d.z) + swellAt(d.x, d.z) - 0.4 * drowned();
-    g.position.set(d.x, y + (1 - sunk) * 0.24, d.z);
+    g.position.set(d.x, y + (1 - sunk) * PUSH, d.z);
     g.rotation.set(0.05 + 0.3 * drowned() + (1 - sunk) * 0.1, d.x * 5, -0.035);
     if (round.phase === "strike" && c?.ending === "missed") {
-      // The sand runs out from under it and takes it along.
-      const k = THREE.MathUtils.smoothstep(round.time, c.strike.close - 0.9, c.strike.close);
-      const [ox, oz] = c.path.at(c.path.close);
-      const l = Math.hypot(ox - d.x, oz - d.z);
-      g.position.x += ((ox - d.x) / l) * k * k * 3;
-      g.position.z += ((oz - d.z) / l) * k * k * 3;
-      g.position.y = height(g.position.x, g.position.z) + swellAt(g.position.x, g.position.z) - k * 0.15;
-      g.rotation.x -= k * 1.1;
+      // It stands there until the lip has gone past it. Then the inside of the mouth
+      // takes it along, and it slides down the funnel, turning over.
+      const R = c.strike.radius;
+      c.strike.at(c.s, round.time, mouth);
+      const [ax, az] = c.path.at(c.s + 1);
+      const [bx, bz] = c.path.at(c.s - 1);
+      along.set(ax - bx, 0, az - bz).normalize();
+      held.copy(g.position).sub(mouth);
+      const inside = -held.dot(along);
+      if (inside > 0) {
+        held.addScaledVector(along, inside);
+        const k = Math.min(inside / (2.2 * R), 1);
+        const beside = (held.length() / R) * (1 - 0.8 * k);
+        held.setLength(beside * R);
+        const funnel = 0.09 + 0.6 * THREE.MathUtils.clamp((0.7 - beside) / 0.43, 0, 1) ** 1.35;
+        g.position.copy(mouth).add(held).addScaledVector(along, -Math.min(inside, funnel * R));
+        g.rotation.x -= 3.5 * k;
+        g.rotation.z += 1.6 * k;
+        ground.post.value.z = 0;
+      }
     }
     standing.at.copy(g.position);
     standing.lean.setFromUnitVectors(UP, axis.copy(UP).applyEuler(g.rotation));
-    hammer.current!.position.y = LIFT * (round.pounding > 0 ? lift(round.pounding) : round.wound);
-    hammer.current!.rotation.y = round.wound * 2.4;
-    ground.post.value.set(d.x, d.z, H + (1 - sunk) * 0.24 + hammer.current!.position.y, 0.086);
+    const up = LIFT * (round.pounding > 0 ? lift(round.pounding) : round.wound);
+    hammer.current!.position.y = up / SCALE;
+    ring.current!.rotation.y = crank().turned * config.device.winding.turn;
+    if (deviceStands()) ground.post.value.set(d.x, d.z, H + (1 - sunk) * PUSH + up, 0.086 * SCALE);
   });
 
   return (
-    <group ref={group} visible={false}>
+    <group ref={group} scale={SCALE} visible={false}>
       <mesh geometry={base} material={material} />
       <mesh ref={hammer} geometry={top} material={material} />
+      <mesh ref={ring} geometry={collar} material={material} />
     </group>
   );
 }

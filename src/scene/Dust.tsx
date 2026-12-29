@@ -5,7 +5,7 @@ import { nearness, onRound, round, strikeTime } from "../game/round";
 import { height } from "../terrain/height";
 import { creatureFacing, creatureHead } from "./creatureModel";
 import { clearGround, ground, mark, swellAt } from "./ground";
-import { grains, puffs, type Speck } from "./particles";
+import { grains, puffs, trails, type Speck } from "./particles";
 import { hillAt, ridgeReach, ridgeSize } from "./ridge";
 
 const S = config.strike;
@@ -59,11 +59,57 @@ const rate = () => {
 const plume = rate();
 const wake = rate();
 const spray = rate();
+const trail = rate();
+const fling = rate();
 const dance = rate();
 const skirt = rate();
 
 /** Metres back from the head and beside it, and the seconds left, of the places where a giant's hill spouts right now. */
 const spouts = Array.from({ length: 7 }, () => ({ back: 0, side: 0, left: 0, power: 0 }));
+
+/** A place on the way of the creature, `back` metres behind its head and `side` metres beside it, and which way is forward there. */
+function beside(back: number, side: number, step = 4) {
+  const c = round.creature!;
+  const [x, z] = c.path.at(c.s - back);
+  const [bx, bz] = c.path.at(c.s - back - step);
+  const l = Math.max(Math.hypot(x - bx, z - bz), 0.01);
+  const [dx, dz] = [(x - bx) / l, (z - bz) / l];
+  return [x - dz * side, z + dx * side, dx, dz] as const;
+}
+
+/**
+ * What it leaves behind: a wall of dust on either side of its way, thrown outwards as it passes.
+ * It hangs there until the round is over, so the whole way it came stays drawn in the air.
+ */
+function leaveTrail(dt: number, wide: number, tall: number, amount: number) {
+  const throwUp = (s: Speck, back: number, out: number, up: number) => {
+    const hand = Math.random() < 0.5 ? -1 : 1;
+    const [x, z, dx, dz] = beside(back, hand * wide * between(0.75, 1.15));
+    s.x = x;
+    s.z = z;
+    s.floor = height(x, z);
+    s.y = s.floor + tall * between(0, 0.12);
+    const on = between(0, 5);
+    s.vx = dx * on - dz * hand * out;
+    s.vz = dz * on + dx * hand * out;
+    s.vy = up;
+  };
+  trails.emit(trail(44 * amount, dt), (s) => {
+    throwUp(s, wide * between(-0.3, 3), wide * between(0.5, 1.7), tall * (0.2 + 2.2 * Math.random() ** 1.8));
+    s.weight = 0;
+    s.life = between(200, 320);
+    s.size = tall * between(1, 2.4);
+    s.strength = between(0.4, 0.75);
+  });
+  // Right beside the head it still flies.
+  puffs.emit(fling(46 * amount, dt), (s) => {
+    throwUp(s, wide * between(-0.6, 1), wide * between(0.8, 2.4), tall * between(1, 2.6));
+    s.weight = 0.08;
+    s.life = between(1.4, 2.8);
+    s.size = tall * between(0.75, 1.3);
+    s.strength = between(0.4, 0.75);
+  });
+}
 
 /** A giant's hill smokes all over: spouts along the crest, sand pouring down the sides, a cloud rolling at its foot. */
 function followHill(dt: number) {
@@ -76,12 +122,9 @@ function followHill(dt: number) {
   const speed = c.path.rise / config.approach.giant.seconds;
   /** Puts a speck on the hill and returns which way is forward. */
   const place = (s: Speck, back: number, side: number) => {
-    const [x, z] = c.path.at(c.s - back);
-    const [bx, bz] = c.path.at(c.s - back - 6);
-    const l = Math.max(Math.hypot(x - bx, z - bz), 0.01);
-    const [dx, dz] = [(x - bx) / l, (z - bz) / l];
-    s.x = x - dz * side;
-    s.z = z + dx * side;
+    const [x, z, dx, dz] = beside(back, side, 6);
+    s.x = x;
+    s.z = z;
     s.y = height(s.x, s.z) + hillAt(back, side, size);
     return [dx, dz] as const;
   };
@@ -141,6 +184,7 @@ function followHill(dt: number) {
     s.size = wide * between(0.28, 0.55);
     s.strength = between(0.35, 0.6);
   });
+  leaveTrail(dt, wide * 1.15, wide * 0.42, 0.75 * up);
   puffs.emit(wake(14 * up, dt), (s) => {
     place(s, k * between(25, 110), wide * between(-1.1, 1.1));
     s.floor = s.y;
@@ -153,6 +197,12 @@ function followHill(dt: number) {
   });
 }
 
+/** Small ones still raise a good deal of dust. */
+function trailRidge(dt: number, amount: number) {
+  const size = ridgeSize(round.creature!.length);
+  leaveTrail(dt, config.approach.ridge.width * size, 11 * Math.sqrt(size), amount);
+}
+
 /** Dust boiling off the moving ridge, and sand sliding down behind it. */
 function followRidge(dt: number) {
   const c = round.creature!;
@@ -160,16 +210,10 @@ function followRidge(dt: number) {
   const up = (1 - c.deep) * (1 - 0.6 * c.strike.out(strikeTime() ?? 0));
   const rise = Math.min(1, round.time / 2);
   const wide = config.approach.ridge.width * size;
-  const on = (back: number, side: number) => {
-    const [x, z] = c.path.at(c.s - back);
-    const [bx, bz] = c.path.at(c.s - back - 4);
-    const l = Math.max(Math.hypot(x - bx, z - bz), 0.01);
-    const [dx, dz] = [(x - bx) / l, (z - bz) / l];
-    return [x - dz * side, z + dx * side, dx, dz] as const;
-  };
-  puffs.emit(plume(74 * rise * up, dt), (s) => {
+  trailRidge(dt, rise);
+  puffs.emit(plume(110 * rise * up, dt), (s) => {
     const side = between(-1, 1) * wide * 1.25;
-    const [x, z, dx, dz] = on(between(-14, 34), side);
+    const [x, z, dx, dz] = beside(between(-14, 34), side);
     const y = height(x, z);
     s.x = x;
     s.z = z;
@@ -181,25 +225,11 @@ function followRidge(dt: number) {
     s.weight = 0.03;
     s.life = between(2.6, 5.2);
     s.size = between(9, 21) * size;
-    s.strength = between(0.14, 0.34);
-  });
-  puffs.emit(wake(16 * rise, dt), (s) => {
-    const side = (Math.random() < 0.5 ? -1 : 1) * wide * between(0.5, 1.3);
-    const [x, z] = on(between(20, 150), side);
-    s.x = x;
-    s.z = z;
-    s.floor = height(x, z);
-    s.y = s.floor + 1;
-    s.vx = s.vz = 0;
-    s.vy = between(0.4, 1.6);
-    s.weight = 0;
-    s.life = between(3, 6);
-    s.size = between(10, 26);
-    s.strength = 0.12;
+    s.strength = between(0.22, 0.45);
   });
   grains.emit(spray(900 * rise * up, dt), (s) => {
     const side = between(-1, 1) * wide * 0.6;
-    const [x, z, dx, dz] = on(between(-12, 6), side);
+    const [x, z, dx, dz] = beside(between(-12, 6), side);
     const y = height(x, z);
     s.x = x;
     s.z = z;
@@ -238,6 +268,7 @@ function danceSand(near: number, dt: number) {
 const curtain = rate();
 const veil = rate();
 const rain = rate();
+const stream = rate();
 const linger = rate();
 const cloud = rate();
 const bow = rate();
@@ -282,36 +313,55 @@ function followStrike(t: number, dt: number) {
       s.size = between(0.002, 0.006) * (1 + r * 0.3);
       s.strength = 0.85;
     });
-    // Sand running down the funnel, and off the rim as it opens.
-    const falling = t > S.fall - 0.8 && t < S.below;
-    grains.emit(rain(falling ? 2200 : 0, dt), (s) => {
+    if (t < S.fall - 0.8 || t > S.below) return;
+    // Sand pours over the lip in curtains, all around and far down.
+    grains.emit(rain(2600, dt), (s) => {
       const a = Math.random() * Math.PI * 2;
-      const r = R * between(0.12, 1.05);
+      const r = R * between(0.3, 0.86);
       s.x = Math.cos(a) * r;
       s.z = Math.sin(a) * r;
       s.y = height(s.x, s.z) + swellAt(s.x, s.z) + between(0, 1) * u;
-      s.floor = s.y - R;
-      s.vx = -Math.cos(a) * between(1, 4) * u * 0.6;
-      s.vz = -Math.sin(a) * between(1, 4) * u * 0.6;
-      s.vy = between(-1, 1) * u;
+      s.floor = s.y - 4 * R;
+      s.vx = -Math.cos(a) * between(0.5, 2.5) * u;
+      s.vz = -Math.sin(a) * between(0.5, 2.5) * u;
+      s.vy = between(-1, 0.5) * u;
       s.weight = 1;
-      s.life = between(0.9, 2.2);
+      s.life = between(1.2, 3);
       s.size = between(0.01, 0.05) * u;
       s.strength = 0.8;
     });
-    puffs.emit(veil(falling && t < S.below - 1 ? 26 : 0, dt), (s) => {
+    // What falls beside the player is a little slower, so it seems to drift up past them.
+    const speed = (strike.fallen(t) - strike.fallen(t - 0.05)) * 20;
+    const eye = height(0, 0) + config.camera.eyeHeight + swellAt(0, 0) + strike.loose(t);
+    grains.emit(stream(t > S.fall + 0.6 ? 700 : 0, dt), (s) => {
       const a = Math.random() * Math.PI * 2;
-      s.x = Math.cos(a) * R * between(0.75, 1);
-      s.z = Math.sin(a) * R * between(0.75, 1);
-      s.y = height(s.x, s.z) + swellAt(s.x, s.z) + 0.05 * R;
-      s.floor = s.y - R * 0.8;
-      s.vx = -Math.cos(a) * R * 0.12;
-      s.vz = -Math.sin(a) * R * 0.12;
-      s.vy = -between(0, 0.15) * R;
-      s.weight = 0.1;
-      s.life = between(1.6, 3.2);
-      s.size = R * between(0.1, 0.3);
-      s.strength = 0.28;
+      const r = between(0.7, 7);
+      s.x = Math.cos(a) * r;
+      s.z = Math.sin(a) * r;
+      s.y = eye - between(0, 5) - speed * 0.15;
+      s.floor = s.y - R;
+      s.vx = between(-0.4, 0.4);
+      s.vz = between(-0.4, 0.4);
+      s.vy = -speed * between(0.55, 0.95);
+      s.weight = 0.8;
+      s.life = between(0.5, 1.1);
+      s.size = between(0.003, 0.012) * (1 + r * 0.25);
+      s.strength = 0.8;
+    });
+    puffs.emit(veil(t < S.below - 1.5 ? 30 : 0, dt), (s) => {
+      const a = Math.random() * Math.PI * 2;
+      const r = R * between(0.6, 0.95);
+      s.x = Math.cos(a) * r;
+      s.z = Math.sin(a) * r;
+      s.y = height(s.x, s.z) + swellAt(s.x, s.z) + 0.04 * R;
+      s.floor = s.y - 2 * R;
+      s.vx = -Math.cos(a) * R * 0.1;
+      s.vz = -Math.sin(a) * R * 0.1;
+      s.vy = -between(0.05, 0.3) * R;
+      s.weight = 0.15;
+      s.life = between(2, 4);
+      s.size = R * between(0.12, 0.32);
+      s.strength = 0.3;
     });
     return;
   }
@@ -440,13 +490,14 @@ export function Dust() {
           clearGround();
           grains.clear();
           puffs.clear();
+          trails.clear();
         }
         if (e.type === "strike") {
           mark(e.at.x, e.at.z, 0.075, 0.022);
           kick(e.at.x, e.at.z, 0.07, e.resonance);
         }
         if (e.type === "plant") {
-          mark(e.at.x, e.at.z, 0.11, -0.02);
+          mark(e.at.x, e.at.z, 0.08, -0.016);
           kick(e.at.x, e.at.z, 0.06, 0.25);
         }
         if (e.type === "beat") {
@@ -463,13 +514,17 @@ export function Dust() {
     const t = strikeTime();
     if (t !== null && (t > 0 || round.creature!.strike.out(t) > 0)) followStrike(t, dt);
     const giant = round.phase === "strike" && round.creature!.ending === "below";
+    // Out of the sand it still ploughs through it. Close by it hides its own trail.
+    if (round.phase === "strike" && !giant && t! < S.missed - 1) trailRidge(dt, Math.max(0, Math.min(0.7, round.creature!.distance / 50 - 0.7)));
     if (round.phase === "approach" || (giant && t! < 1)) (round.creature!.ending === "below" ? followHill : followRidge)(dt);
     if (round.phase === "approach" || (giant && t! < S.fall)) danceSand(nearness(), dt);
     grains.update();
     puffs.update();
+    trails.update();
   });
   return (
     <>
+      <primitive object={trails.object} />
       <primitive object={puffs.object} />
       <primitive object={grains.object} />
     </>

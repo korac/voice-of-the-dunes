@@ -14,12 +14,15 @@ const saved = (): Theme => {
 
 export type Result = { length: number; ending: Ending };
 
-type State = { theme: Theme; muted: boolean; phase: Phase; strikes: number; result: Result | null; clip: Blob | null; toggleTheme: () => void; toggleMute: () => void };
+type State = { theme: Theme; /** On or off. `sounds` is everything but the music. */ music: boolean; sounds: boolean; entered: boolean; phase: Phase; strikes: number; result: Result | null; clip: Blob | null; toggleTheme: () => void; toggleMusic: () => void; toggleSounds: () => void };
 
 /** Only what the page itself shows. Everything that changes per frame lives in `round`. */
 export const useStore = create<State>((set, get) => ({
   theme: saved(),
-  muted: false,
+  music: true,
+  sounds: true,
+  /** The first click, or Enter, starts the drums. The next one starts the round. */
+  entered: false,
   phase: "title",
   /** Fist strikes this round. */
   strikes: 0,
@@ -35,7 +38,8 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ theme });
   },
-  toggleMute: () => set({ muted: !get().muted }),
+  toggleMusic: () => set({ music: !get().music }),
+  toggleSounds: () => set({ sounds: !get().sounds }),
 }));
 
 onRound((e) => {

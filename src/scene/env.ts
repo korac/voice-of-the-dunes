@@ -28,10 +28,10 @@ type Look = {
 const looks: Look[] = [
   {
     at: 0,
-    skyHigh: "#e07a2a", skyLow: "#cf8f69", glow: "#ff6c12", glowAmount: 1,
-    key: "#ffa35c", keyAmount: 2.1,
-    fill: "#7e7f88", fillAmount: 0.075,
-    bounce: "#d08f6c", bounceAmount: 0.035,
+    skyHigh: "#cc3c04", skyLow: "#f27c0c", glow: "#ff8208", glowAmount: 1,
+    key: "#ff9034", keyAmount: 2.4,
+    fill: "#9a4a2a", fillAmount: 0.085,
+    bounce: "#f07a18", bounceAmount: 0.05,
     haze: 0.62, stars: 0, accent: 0, bloom: 0.55,
   },
   {
@@ -64,10 +64,22 @@ const colorKeys = ["skyHigh", "skyLow", "glow", "key", "fill", "bounce"] as cons
 /** Copied straight into the uniform of the same name. */
 const numberKeys = ["glowAmount", "haze", "stars", "accent", "bloom"] as const;
 
-const parsed = looks.map((l) => ({
+/** The day while the moons stand in front of the sun: everything in dark red. */
+const eclipsed: Look = {
+  at: 0,
+  skyHigh: "#3c0c07", skyLow: "#6c1a08", glow: "#9c300c", glowAmount: 1,
+  key: "#ff5424", keyAmount: 1,
+  fill: "#6e3028", fillAmount: 0.09,
+  bounce: "#b8361c", bounceAmount: 0.05,
+  haze: 0.7, stars: 0, accent: 0, bloom: 0.6,
+};
+
+const parse = (l: Look) => ({
   ...l,
   colors: Object.fromEntries(colorKeys.map((k) => [k, new THREE.Color(l[k])])) as Record<(typeof colorKeys)[number], THREE.Color>,
-}));
+});
+const parsed = looks.map(parse);
+const red = parse(eclipsed);
 
 const color = () => ({ value: new THREE.Color() });
 const number = (value = 0) => ({ value });
@@ -79,6 +91,9 @@ export const env = {
   skyHigh: color(), skyLow: color(), glow: color(), key: color(), fill: color(), bounce: color(),
   glowAmount: number(), haze: number(), stars: number(), accent: number(), bloom: number(),
   sunDir: vector(), moonDir: vector(), keyDir: vector(),
+  /** 0 to 1: how far the moons have darkened the day, and where they are: x, y, radius, in radii of the sun. */
+  eclipse: number(),
+  moons: { value: [new THREE.Vector3(9, 9, 1), new THREE.Vector3(9, 9, 1)] },
   /** Where the sky is brightest: slides from the sun to the moon. */
   glowDir: vector(),
   sunRadius: number(THREE.MathUtils.degToRad(config.light.sun.radius)),
@@ -108,9 +123,11 @@ export function setCycle(cycle: number) {
   const a = parsed[i];
   const b = parsed[i + 1];
   const t = clamp((phase - a.at) / (b.at - a.at), 0, 1);
-  for (const k of colorKeys) env[k].value.lerpColors(a.colors[k], b.colors[k], t);
-  for (const k of ["key", "fill", "bounce"] as const) env[k].value.multiplyScalar(lerp(a[`${k}Amount`], b[`${k}Amount`], t));
-  for (const k of numberKeys) env[k].value = lerp(a[k], b[k], t);
+  // At night nobody sees the sun, so nothing can cover it.
+  const e = env.eclipse.value * (1 - smoothstep(phase, 0.05, 0.4));
+  for (const k of colorKeys) env[k].value.lerpColors(a.colors[k], b.colors[k], t).lerp(red.colors[k], e);
+  for (const k of ["key", "fill", "bounce"] as const) env[k].value.multiplyScalar(lerp(lerp(a[`${k}Amount`], b[`${k}Amount`], t), red[`${k}Amount`], e));
+  for (const k of numberKeys) env[k].value = lerp(lerp(a[k], b[k], t), red[k], e);
 
   // One light leaves in the first half, the other arrives in the second.
   const leaving = smoothstep(u, 0, 0.5);

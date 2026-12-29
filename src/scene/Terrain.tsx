@@ -14,32 +14,35 @@ const ARC = (280 * Math.PI) / 180; // widest look, at what comes in from the sid
 const COLUMNS = 80;
 /** Rings of vertices: [radius, rows from the previous radius]. Most go where crests are seen against the sky. */
 const RINGS = [
+  [R_MIN, 8],
   [8, 90],
   [900, 340],
   [R_MAX, 60],
 ] as const;
-const radii = [R_MIN as number];
+const radii = [0.02];
 for (const [to, rows] of RINGS) {
   const from = radii[radii.length - 1];
   for (let i = 1; i <= rows; i++) radii.push(from * Math.pow(to / from, i / rows));
 }
 const ROWS = radii.length - 1;
+/** Behind you only the sand at your heels, for when you shrink back. */
+const HEELS = 98;
 
 /** One wedge of a fan around the player: dense at the hands, coarse at the horizon. */
-function wedge(index: number) {
+function wedge(index: number, rows = ROWS) {
   const angle0 = -ARC / 2 + (ARC / SECTORS) * index;
-  const position = new Float32Array((COLUMNS + 1) * (ROWS + 1) * 3);
-  const indices = new Uint32Array(COLUMNS * ROWS * 6);
+  const position = new Float32Array((COLUMNS + 1) * (rows + 1) * 3);
+  const indices = new Uint32Array(COLUMNS * rows * 6);
   let v = 0;
   let n = 0;
-  for (let j = 0; j <= ROWS; j++) {
+  for (let j = 0; j <= rows; j++) {
     const r = radii[j];
     for (let i = 0; i <= COLUMNS; i++) {
       const a = angle0 + ((ARC / SECTORS) * i) / COLUMNS;
       position[v++] = Math.sin(a) * r;
       position[v++] = 0;
       position[v++] = -Math.cos(a) * r;
-      if (i < COLUMNS && j < ROWS) {
+      if (i < COLUMNS && j < rows) {
         const p = j * (COLUMNS + 1) + i;
         const q = p + COLUMNS + 1;
         indices.set([p, p + 1, q, p + 1, q + 1, q], n);
@@ -73,7 +76,7 @@ in vec3 vWorld;
 out vec4 outColor;
 uniform sampler2D surface, shadow;
 uniform vec3 keyDir, key, fill, bounce, sunDir, accentAt;
-uniform float accent, dayPhase, pixelAngle;
+uniform float accent, dayPhase, pixelAngle, pit;
 ${noiseGLSL}${heightGLSL}${polarGLSL}${skyGLSL}${hazeGLSL}${windGLSL}${groundGLSL}${ridgeGLSL}${ridgeShadowGLSL}${swellGLSL}
 /** Wind ripples: long sinuous lines, broad troughs and narrow crests. Returns their slope. */
 vec2 rippleSlope(vec2 p, vec2 dir, float len, float wander, float tall, vec2 reach) {
@@ -91,25 +94,47 @@ vec2 rippleSlope(vec2 p, vec2 dir, float len, float wander, float tall, vec2 rea
   return 1.7 * s * cos(bent) * (1.0 + 0.6 * cos(a)) * da * tall * fade;
 }
 
-/** Sand shaken until it flows heaps up in soft round pillows. Slope, and height from 0 to 1. */
-vec3 pillows(vec2 p, float size) {
-  vec2 stretch = vec2(1.0, 0.68) / size;
-  vec2 q = p * stretch + 0.5 * vec2(noise(p / size * 0.4), noise(p / size * 0.4 + 11.0));
-  vec2 cell = floor(q);
-  vec3 sum = vec3(0.0); // each heap pulls by how near it is, so they run into each other
-  for (int j = -1; j <= 1; j++) {
-    for (int i = -1; i <= 1; i++) {
-      vec2 c = cell + vec2(i, j);
-      ivec2 k = ivec2(c);
-      vec2 r = vec2(hash21(k), hash21(k + 57));
-      // They quiver, each at its own pace.
-      vec2 d = q - c - 0.15 - 0.7 * r - 0.05 * sin(time * (17.0 + 9.0 * r.yx) + 6.0 * r);
-      sum += vec3(d, 1.0) * exp(-7.0 * dot(d, d));
+/**
+ * Sand that is shaken breaks up into gravel: rounded lumps of every size, lying loose on each
+ * other, thick in some places and thin in others. Slope, and how deep between the lumps, 0 to 1.
+ */
+vec3 gravel(vec2 p, float pixel) {
+  float thick = smoothstep(0.25, 0.65, noise(p / 4.3 + 21.0) * 0.7 + noise(p / 1.7 + 3.0) * 0.3);
+  // Bent a little, and longer one way than the other, as the slides leave them.
+  vec2 bent = p + 0.22 * (vec2(noise(p / 1.1 + 50.0), noise(p / 1.1 + 71.0)) - 0.5);
+  vec2 q = vec2(dot(bent, vec2(0.87, -0.49)) * 0.62, dot(bent, vec2(0.49, 0.87)));
+  vec2 slope = vec2(0.0);
+  float deep = 1.0;
+  float size = 0.27;
+  for (int i = 0; i < 4; i++) {
+    float seen = 1.0 - smoothstep(0.25, 0.7, pixel / size);
+    if (seen <= 0.0) break;
+    vec2 at = q / size + float(i) * 7.3;
+    vec2 cell = floor(at);
+    // Crumbled, not round: the edges are bitten and the faces rough.
+    vec3 rough = noiseSlope(at * 2.7 + 3.0);
+    float bite = 0.55 + 0.9 * rough.x;
+    float top = 0.0;
+    vec2 lean = vec2(0.0);
+    for (int k = 0; k < 9; k++) {
+      ivec2 c = ivec2(cell) + ivec2(k % 3 - 1, k / 3 - 1);
+      float a = hash21(c), b = hash21(c + 517), d = hash21(c + 1291);
+      // They dance on the spot, each to its own beat.
+      vec2 o = vec2(c) + vec2(a, b) + 0.07 * sin(time * vec2(23.0, 27.0) + 40.0 * d) - at;
+      float r = (0.30 + 0.45 * fract(d * 7.0)) * step(d, 0.45 + 0.5 * thick) * bite;
+      float h = r * (1.0 - dot(o, o) / max(r * r, 1e-4));
+      if (h > top) {
+        top = h;
+        lean = 1.5 * o / r - 0.55 * rough.yz;
+      }
     }
+    // The small ones lie on and between the big ones.
+    slope += lean * seen * smoothstep(0.0, 0.12, top) * (i == 0 ? 0.8 : 0.6);
+    deep *= 1.0 - seen * smoothstep(0.0, 0.35, top) * 0.55;
+    deep = mix(deep, sqrt(deep), 0.15 * (1.0 - thick));
+    size *= 0.45;
   }
-  // Loose sand is never smooth.
-  vec2 lumps = noiseSlope(p / size * 2.3).yz * 0.16;
-  return vec3(-sum.xy / max(sum.z, 1e-4) * stretch * size * 1.5 + lumps, smoothstep(0.15, 1.0, sum.z));
+  return vec3(vec2(0.87, -0.49) * slope.x * 0.62 + vec2(0.49, 0.87) * slope.y, smoothstep(0.3, 1.0, deep) * mix(0.35, 1.0, thick));
 }
 
 void main() {
@@ -140,20 +165,34 @@ void main() {
     // Up close it lies in clods and dents, not in a smooth sheet.
     vec2 clods = (noiseSlope(p * 2.6 + 9.0).yz * 0.30 + noiseSlope(p * 7.3 + 4.0).yz * 0.16) * (1.0 - smoothstep(6.0, 40.0, dist));
     float broken = smoothstep(0.02, 0.5, abs(swell.x));
-    raised += vec4(swell + vec3(0.0, tongue * length(swell.yz) * 0.9 + clods * broken), broken);
+    raised += vec4(swell + vec3(0.0, (tongue * length(swell.yz) * 0.9 + clods * broken) * (1.0 - 0.85 * boil)), broken);
     raised.w = min(raised.w, 1.0);
   }
   g = mix(g, s.yz, raised.w) + raised.yz;
   float crease = 0.0;
+  vec3 onWall = vec3(0.0);
+  float relief = 0.0;
   float flowing = boil * (1.0 - smoothstep(0.5, 1.0, length(p) / (12.0 + 170.0 * boil)));
   flowing *= 1.0 - torn.z;
   if (flowing > 0.0) {
-    float far = smoothstep(7.0, 15.0, dist);
-    vec3 heap = vec3(0.0);
-    if (far < 1.0) heap += (1.0 - far) * pillows(p, 0.19);
-    if (far > 0.0) heap += far * pillows(p + 40.0, 1.5);
-    g = mix(g, s.yz + raised.yz, flowing * 0.7) + heap.xy * flowing;
-    crease = flowing * (1.0 - smoothstep(0.0, 0.65, heap.z));
+    // Down in the pit nothing is left of the dune's own shape.
+    s.yz *= 1.0 - smoothstep(-0.5, -4.0, swell.x);
+    vec2 sloped = s.yz + raised.yz;
+    float facing = max(dot(normalize(vec3(-sloped.x, 1.0, -sloped.y)), V), 0.06);
+    float pixel = dist * pixelAngle * mix(1.0, 1.0 / facing, 0.45);
+    // The walls of the pit are laid out from the side, the rest from above.
+    float wall = smoothstep(0.9, 1.8, length(sloped));
+    vec3 heap = wall < 1.0 ? gravel(p, pixel) * (1.0 - wall) : vec3(0.0);
+    if (wall > 0.0) {
+      vec3 side = gravel(vec2(atan(p.x, -p.y) * pit, vWorld.y), pixel) * wall;
+      onWall = (vec3(-p.y, 0.0, p.x) / max(length(p), 0.1) * side.x + vec3(0.0, side.y, 0.0)) * flowing * 0.35;
+      heap.z += side.z;
+      relief -= side.y * 0.8;
+    }
+    g = mix(g, sloped, flowing * 0.8) + heap.xy * flowing * 0.35;
+    // Each lump has a bright side and a dark one, however low the light.
+    relief = flowing * clamp(relief - dot(heap.xy, normalize(keyDir.xz)), -1.0, 1.0);
+    crease = flowing * heap.z;
   }
   // Thin slides running down the steep faces.
   float slide = noise(vec2(dot(p, normalize(vec2(-s.z, s.y) + 1e-4)) * 1.1, dot(p, s.yz) * 0.10));
@@ -168,9 +207,10 @@ void main() {
   float grain = mix(hash21(gc), hash21(gd), blend) - 0.5;
   float grain2 = mix(hash21(gc + 913), hash21(gd + 913), blend) - 0.5;
   float grainFade = 1.0 - smoothstep(3.0, 40.0, dist);
-  g += vec2(grain, grain2) * 0.075 * grainFade;
+  // Broken sand is coarser.
+  g += vec2(grain, grain2) * (0.075 + 0.16 * flowing) * grainFade;
   if (dist < 6.0) g = mix(g, s.yz, 0.7 * smoothstep(0.0, 0.05, length(markSlope(p)))) + markSlope(p);
-  vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
+  vec3 N = normalize(normalize(vec3(-g.x, 1.0, -g.y)) - onWall);
 
   // Shadow: is this point above the line the light clears?
   // Compared at five points and averaged, which hides the map's texels.
@@ -213,13 +253,13 @@ void main() {
   float fres = pow(1.0 - max(dot(N0, V), 0.0), 5.0);
 
   vec3 albedo = mix(vec3(0.45, 0.40, 0.355), vec3(0.43, 0.43, 0.45), dayPhase);
-  albedo *= 1.0 + grain * 0.30 * grainFade;
+  albedo *= 1.0 + grain * (0.30 + 0.35 * flowing) * grainFade;
   albedo *= 0.92 + 0.16 * noise(p / 23.0);
 
   // Grains pouring down the flanks, paler than the crust they broke through.
   float pour = noise(vec2(p.x * 0.9 + p.y * 0.7, time * 3.0 - y * 1.6)) * noise(p * 1.3 - time * 0.4);
   albedo *= 1.0 + raised.w * (1.0 - torn.z) * (0.55 * pour - 0.05);
-  albedo *= 1.0 - 0.4 * crease;
+  albedo *= 1.0 - 0.5 * crease;
   // The hill of a giant: dark damp sand from below, pale tongues running over it.
   albedo *= 1.0 + torn.z * (0.42 * torn.y - 0.16);
   float cleft = 1.0 - 0.5 * torn.x * torn.z;
@@ -254,6 +294,11 @@ void main() {
     c += (key * (0.03 + 0.10 * sun) + fill * 0.35) * stream * 0.5;
   }
 
+  // Fresh gravel is dry and pale, and its lumps catch light from every side.
+  c += albedo * (key * 0.10 * (1.0 - dayPhase) + fill * 0.15) * flowing * (1.0 - crease);
+  c *= 1.0 + 0.6 * relief;
+  // Some light finds its way down into the pit by day.
+  c *= 1.0 + 2.2 * (1.0 - dayPhase) * smoothstep(-2.0, -14.0, swell.x);
   // The sand under you falls away into the dark, which frames the view.
   c *= mix(mix(0.45, 0.95, dayPhase), 1.0, smoothstep(1.4, 13.0, dist));
 
@@ -269,7 +314,7 @@ void main() {
 }`;
 
 export function Terrain({ bake }: { bake: Bake }) {
-  const wedges = useMemo(() => Array.from({ length: SECTORS }, (_, i) => wedge(i)), []);
+  const wedges = useMemo(() => Array.from({ length: Math.ceil((2 * Math.PI * SECTORS) / ARC) }, (_, i) => wedge(i, i < SECTORS ? ROWS : HEELS)), []);
   const material = useMemo(() => {
     const [x, z, , r] = config.terrain.stars[0];
     surface.value = bake.surface;

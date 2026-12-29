@@ -9,9 +9,11 @@ export const ground = {
   marks: { value: Array.from({ length: MARKS }, () => new THREE.Vector4()) },
   /** The device: x, z, height above the sand, half width. */
   post: { value: new THREE.Vector4() },
-  /** Hills and holes as wide as the creature: x, z, radius, height. */
+  /** Hills and holes as wide as the creature: x, z, radius, height. A negative radius: steep sides, a flat top or floor. */
   swells: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
-  /** 0 to 1: the sand shakes until it flows, and lies in pillows. */
+  /** How wide the pit of a giant is. */
+  pit: { value: 10 },
+  /** 0 to 1: the sand shakes until it flows, and lies in gravel. */
   boil: { value: 0 },
   /** The latest hit: x, z, seconds since, strength. */
   wave: { value: new THREE.Vector4(0, 0, 99, 0) },
@@ -35,7 +37,7 @@ export function clearGround() {
 /** How far the swells lift the sand here. The same sum as in the shader. */
 export function swellAt(x: number, z: number) {
   let h = 0;
-  for (const s of ground.swells.value) if (s.z > 0) h += s.w * Math.exp(-((x - s.x) ** 2 + (z - s.y) ** 2) / (s.z * s.z));
+  for (const s of ground.swells.value) if (s.z) h += s.w * Math.exp(-Math.pow(((x - s.x) ** 2 + (z - s.y) ** 2) / (s.z * s.z), s.z < 0 ? 2 : 1));
   return h;
 }
 
@@ -63,12 +65,13 @@ vec3 swellAt(vec2 p) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < 4; i++) {
     vec4 s = swells[i];
-    if (s.z <= 0.0) continue;
+    if (s.z == 0.0) continue;
     vec2 q = p - s.xy;
     float k = dot(q, q) / (s.z * s.z);
     if (k > 12.0) continue;
-    float h = s.w * exp(-k);
-    sum += vec3(h, -2.0 * h * q / (s.z * s.z));
+    bool flat_ = s.z < 0.0;
+    float h = s.w * exp(flat_ ? -k * k : -k);
+    sum += vec3(h, (flat_ ? -4.0 * k : -2.0) * h * q / (s.z * s.z));
   }
   return sum;
 }

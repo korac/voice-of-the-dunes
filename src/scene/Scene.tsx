@@ -12,6 +12,7 @@ import { CreatureBody } from "./CreatureBody";
 import { Device } from "./Device";
 import { Drift } from "./Drift";
 import { Dust } from "./Dust";
+import { updateEclipse } from "./eclipse";
 import { env, setCycle } from "./env";
 import { updateRidge } from "./ridge";
 import { Finish } from "./Finish";
@@ -70,6 +71,7 @@ export function Scene() {
     env.time.value += dt;
     step(dt * debug.speed);
     updateRidge();
+    updateEclipse(dt * debug.speed);
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
     countFrame();

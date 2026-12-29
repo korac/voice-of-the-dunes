@@ -3,7 +3,7 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { config } from "../config";
 import { pointer } from "../game/controls";
-import { round } from "../game/round";
+import { crank, round } from "../game/round";
 import { groundY } from "../terrain/bake";
 import { height } from "../terrain/height";
 import { LIFT, standing } from "./Device";
@@ -84,70 +84,89 @@ function knock(p: Pose, eye: THREE.Vector3, time: number, dt: number) {
 }
 
 /**
- * How a hand holds the device. Solved against its outline, so that every fingertip touches the
- * iron and nothing goes into it. Metres up from the foot, back towards the wrist and out from the
- * middle; then how far the fingers point up and inwards, and how the palm rolls.
+ * How a hand holds the device. Solved against its outline, so that the fingertips touch the iron
+ * and nothing goes into it. In metres or as directions: outwards to the side of the hand, up from
+ * the foot, and away from the player.
  */
-type Grip = { up: number; back: number; out: number; rise: number; turn: number; roll: number; curl: Curl; tuck: number };
-const BARREL: Grip = { up: 0.375, back: 0.048, out: 0.142, rise: 0.487, turn: -0.016, roll: -0.152, curl: [0, 0.412, 0.461, 0.442, 0.425], tuck: -0.291 };
-const COLLAR: Grip = { up: 0.284, back: 0.061, out: 0.137, rise: 0.042, turn: -0.147, roll: 0.159, curl: [0.058, 0.556, 0.408, 0.332, 0.338], tuck: 0.426 };
-const CAP: Grip = { up: 0.608, back: 0.069, out: 0.003, rise: 0.149, turn: 0.017, roll: 0.085, curl: [0.057, 0.421, 0.418, 0.38, 0.375], tuck: 0.105 };
+type Way = [out: number, up: number, away: number];
+type Grip = { wrist: Way; fingers: Way; palm: Way; curl: Curl; tuck: number; spread: number };
+/** A flat hand on either side. */
+const BARREL: Grip = { wrist: [0.104, 0.25, -0.048], fingers: [0.013, 0.634, 0.829], palm: [-0.658, 0.127, 0.218], curl: [0, 0.406, 0.43, 0.432, 0.422], tuck: 0.09, spread: 0 };
+/** Like a bottle: fingers around the far side, thumb around the near one. */
+const RING: Grip = { wrist: [0.14, 0.264, 0.019], fingers: [-0.774, -0.734, 0.602], palm: [-0.302, -0.527, -0.7], curl: [0.02, 0.021, 0.228, 0.375, 0.519], tuck: 0.99, spread: -0.634 };
+/** From above, fingertips over the edge. */
+const CAP: Grip = { wrist: [-0.004, 0.407, -0.052], fingers: [0.031, -0.063, 0.767], palm: [-0.034, -0.953, 0.149], curl: [0.31, 0.477, 0.448, 0.378, 0.324], tuck: 0.154, spread: 0 };
 
-const grip = new THREE.Vector3();
-const across = new THREE.Vector3();
 const over = pose();
+const UP = new THREE.Vector3(0, 1, 0);
 
-/** Around the side of it, fingers pointing away from the player. */
-function hold(p: Pose, side: number, g: Grip) {
-  p.wrist.set(0, g.up, 0).addScaledVector(right, side * g.out).addScaledVector(forward, -g.back);
-  p.fingers.copy(forward).addScaledVector(right, -side * g.turn).setY(g.rise);
-  p.palm.copy(right).multiplyScalar(-side).setY(g.roll);
-  p.fore.copy(right).multiplyScalar(side * 0.75).sub(forward).setY(0.1);
+/** `angle` is how far around the device, towards the far side. */
+function hold(p: Pose, side: number, g: Grip, angle = 0) {
+  for (const k of ["wrist", "fingers", "palm"] as const) {
+    const [out, up, away] = g[k];
+    p[k].set(0, up, 0).addScaledVector(right, side * out).addScaledVector(forward, away).applyAxisAngle(UP, side * angle);
+  }
   p.curl = [...g.curl];
   p.tuck = g.tuck;
+  p.spread = g.spread;
 }
 
-/** Laid across the cap from the right, where the eye sees the back of the hand and not the sleeve. */
-function cap(p: Pose, angle: number) {
-  grip.copy(forward).applyAxisAngle(up.set(0, 1, 0), angle);
-  across.set(-grip.z, 0, grip.x);
-  p.wrist.set(0, CAP.up + LIFT * round.wound, 0).addScaledVector(grip, -CAP.back).addScaledVector(across, CAP.out);
-  p.fingers.copy(grip).setY(CAP.rise);
-  p.palm.set(0, -1, 0).addScaledVector(grip, CAP.turn).addScaledVector(across, CAP.roll);
-  p.fore.copy(grip).multiplyScalar(-1).addScaledVector(forward, -0.5).setY(0.12);
-  p.curl = [...CAP.curl];
-  p.tuck = CAP.tuck;
+/** The hand on the ring starts on the near side and pulls round to its own. */
+const REACH = -0.7;
+/** Straight off the ring: the only way out for a hand that is around it. */
+const out = new THREE.Vector3();
+
+function turnRing(p: Pose, side: number) {
+  const { hand, back } = crank();
+  // On the way back it only just lets go, still around the ring.
+  const loose = Math.sin(Math.PI * back);
+  const angle = REACH + hand * config.device.winding.turn;
+  hold(p, side, RING, angle);
+  out.copy(right).multiplyScalar(side).applyAxisAngle(UP, side * angle);
+  p.wrist.addScaledVector(out, 0.014 * loose);
+  p.curl = p.curl.map((c) => c * (1 - 0.6 * loose)) as Curl;
+  // From above and its own side, turned so that the eye does not look into the sleeve.
+  p.fore.copy(right).multiplyScalar(side * 0.7).addScaledVector(forward, 0.05).setY(0.68).applyAxisAngle(UP, side * 0.3 * hand);
+}
+
+/** Laid across the cap, keeping it still. */
+function cap(p: Pose, side: number) {
+  hold(p, side, CAP, 1.1);
+  p.wrist.y += LIFT * round.wound;
+  p.fore.copy(p.fingers).setY(0).normalize().negate().addScaledVector(forward, -0.5).setY(0.12);
 }
 
 /** Seconds the hands take to come off it. */
 const RELEASE = 0.22;
 
-/** Both hands on the device: pushing it in, then turning its head against the spring. */
+/** Both hands on the device: pushing it in, then the left holds it still while the right winds the ring. */
 function work(p: Pose, side: number) {
   const { x, z } = round.device!;
   forward.set(x, 0, z).normalize();
   right.set(-forward.z, 0, forward.x);
   const done = round.phase !== "wind";
-  const winding = done ? 1 : ramp(round.time, 0.75, 1.2);
-  // One long pull, then a quick way back.
-  const W = config.device.winding;
-  const stroke = round.winding ? (round.time / W.stroke) % 1 : 0;
-  const pull = stroke < W.pull ? stroke / W.pull : 1 - (stroke - W.pull) / (1 - W.pull);
+  const change = done ? 1 : THREE.MathUtils.clamp((round.time - 0.7) / 0.55, 0, 1);
+  // The right hand is clear of the iron before it turns, and closes on the ring from the side.
+  const winding = side > 0 ? ramp(change, 0.12, 0.6) : ramp(change, 0.1, 0.9);
+  const clear = side > 0 ? ramp(change, 0, 0.3) * (1 - ramp(change, 0.55, 1)) : Math.sin(Math.PI * winding);
   hold(p, side, BARREL);
+  out.copy(right).multiplyScalar(side);
+  p.fore.copy(right).multiplyScalar(side * 0.75).sub(forward).setY(0.1);
   if (winding > 0) {
-    if (side > 0) cap(over, lerp(1.5, 0.7, pull));
-    else hold(over, side, COLLAR);
+    if (side > 0) turnRing(over, side);
+    else cap(over, side);
     p.wrist.lerp(over.wrist, winding);
     p.fingers.normalize().lerp(over.fingers.normalize(), winding);
     p.palm.normalize().lerp(over.palm.normalize(), winding);
     p.fore.normalize().lerp(over.fore.normalize(), winding);
     p.curl = p.curl.map((c, i) => lerp(c, over.curl[i], winding)) as Curl;
     p.tuck = lerp(p.tuck, over.tuck, winding);
+    p.spread = lerp(p.spread, over.spread, winding);
   }
   // Off the iron while it changes its hold or lets go, and while the left one comes to help.
-  const off = Math.max(done ? ramp(round.time, 0, RELEASE) : side > 0 ? 0 : 1 - ramp(round.time, 0.04, 0.26), Math.sin(Math.PI * winding));
-  const above = side > 0 && winding > 0 ? 1 : 0;
-  p.wrist.addScaledVector(right, side * 0.1 * off).setY(p.wrist.y + 0.11 * off * above);
+  const off = Math.max(done ? ramp(round.time, 0, RELEASE) : side > 0 ? 0 : 1 - ramp(round.time, 0.04, 0.26), clear);
+  const above = side < 0 && winding > 0 ? 1 : 0;
+  p.wrist.addScaledVector(out, 0.1 * off).setY(p.wrist.y + 0.11 * off * above);
   p.curl = p.curl.map((c) => c * (1 - 0.75 * off)) as Curl;
   for (const v of [p.wrist, p.fingers, p.palm, p.fore]) v.applyQuaternion(standing.lean);
   p.wrist.add(standing.at);
@@ -213,7 +232,7 @@ export function Hands() {
       arms[i].group.visible = shown || warmingUp();
       if (!arms[i].group.visible) return;
       aim(to, side, camera, clock.elapsedTime, dt);
-      const quick = round.phase === "probe" && (pointer.down || round.fist || round.sinceStrike < 0.6) ? 60 : round.phase === "strike" ? 16 : round.phase === "wind" ? (round.time > 0.7 ? 30 : side > 0 ? 60 : lerp(20, 60, ramp(round.time, 0.05, 0.25))) : round.phase === "wait" && round.time < RELEASE ? 30 : 10;
+      const quick = round.phase === "probe" && (pointer.down || round.fist || round.sinceStrike < 0.6) ? 60 : round.phase === "strike" ? 16 : round.phase === "wind" ? (round.time > 0.7 ? 45 : side > 0 ? 60 : lerp(20, 60, ramp(round.time, 0.05, 0.25))) : round.phase === "wait" && round.time < RELEASE ? 30 : 10;
       const k = appears && side > 0 ? 1 : 1 - Math.exp(-quick * dt);
       now.wrist.add(eye).lerp(to.wrist, k);
       now.fore.lerp(to.fore, k);

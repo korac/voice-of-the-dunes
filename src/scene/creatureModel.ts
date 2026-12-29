@@ -25,6 +25,8 @@ export const creature = {
   sandy: { value: 1 },
   /** Length of the throat behind the funnel. */
   gullet: { value: 1.2 },
+  /** Light in the mouth: by day the player would fall into plain black. */
+  lamp: { value: 1 },
   /** How thick the bristles are for its size. */
   coarse: { value: 1 },
 };
@@ -115,7 +117,7 @@ void main() {
 const bodyFragment = /* glsl */ `
 in vec3 vWorld, vNormal, vAround, vAlong, vSkin, vFacing;
 out vec4 outColor;
-uniform float radius, open, sandy;
+uniform float radius, open, sandy, lamp;
 ${solidGLSL}
 const float SLENDER = ${SLENDER.toFixed(2)};
 float ridged(vec2 q) { return 1.0 - abs(2.0 * noise(q) - 1.0); }
@@ -160,7 +162,7 @@ void main() {
   vec3 c = shade(hide, N, vWorld, 0.92, within ? 0.75 * smoothstep(0.0, 0.4, dot(vFacing, keyDir)) : 1.0);
   // Light thrown back by the lit dunes keeps the dark side readable.
   c += hide * (bounce * 4.5 + fill * mix(0.9, 2.6, dayPhase)) * (0.65 - 0.35 * N.y) * (within ? 1.35 : 1.15);
-  outColor = vec4(applyHaze(c * shut, vWorld, cameraPosition), 1.0);
+  outColor = vec4(applyHaze(c * shut * (within ? lamp : 1.0), vWorld, cameraPosition), 1.0);
 }`;
 
 /** The bristles: hundreds of long, thin blades that lie in the funnel and point at the throat. */
@@ -192,6 +194,7 @@ void main() {
 const hornFragment = /* glsl */ `
 in vec3 vWorld, vNormal, vFacing;
 in vec2 vBlade;
+uniform float lamp;
 out vec4 outColor;
 ${solidGLSL}
 void main() {
@@ -202,7 +205,7 @@ void main() {
   float shade0 = mix(0.55, 1.0, smoothstep(0.0, 0.25, v)) * mix(1.0, 0.42, smoothstep(0.35, 1.0, v));
   vec3 c = shade(horn, N, vWorld, 0.6, 0.8 * smoothstep(0.0, 0.4, dot(vFacing, keyDir)));
   c += horn * (bounce * 3.6 + fill * mix(1.3, 2.6, dayPhase)) * (0.10 + 1.25 * pow(max(dot(N, normalize(cameraPosition - vWorld)), 0.0), 2.5));
-  outColor = vec4(applyHaze(c * shade0, vWorld, cameraPosition), 1.0);
+  outColor = vec4(applyHaze(c * shade0 * lamp, vWorld, cameraPosition), 1.0);
 }`;
 
 /** Rows of rings, each a distance and whether it is inside the mouth. */

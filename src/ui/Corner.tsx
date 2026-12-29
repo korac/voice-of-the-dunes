@@ -13,12 +13,14 @@ function Icon({ d }: { d: string }) {
 
 const MOON = "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z";
 const SUN = "M3 18h18M7 18a5 5 0 0 1 10 0M12 6v3M4.9 10.9l1.8 1.8M19.1 10.9l-1.8 1.8";
+const MUSIC = "M9 17.5V6l10-2v11.5M9 17.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0ZM19 15.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0Z";
+const NO_MUSIC = "M8.5 17.5V5c.4 2.4 3.6 2.8 3.6 6M8.5 17.5a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0ZM16 9.5l5 5M21 9.5l-5 5";
 const SOUND = "M4 9.5v5h3.5L12 18V6L7.5 9.5ZM15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11";
 const SILENT = "M4 9.5v5h3.5L12 18V6L7.5 9.5ZM16 9.5l5 5M21 9.5l-5 5";
 
-/** Theme and mute, with their keys. Step out of the picture when the mouse rests. */
+/** Music, sounds and theme, with their keys. Step out of the picture when the mouse rests. */
 export function Corner() {
-  const { theme, muted, toggleTheme, toggleMute } = useStore();
+  const { theme, music, sounds, toggleTheme, toggleMusic, toggleSounds } = useStore();
   const [idle, setIdle] = useState(false);
 
   useEffect(() => {
@@ -26,7 +28,8 @@ export function Corner() {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const k = e.key.toLowerCase();
       if (k === "t") toggleTheme();
-      if (k === "m") toggleMute();
+      if (k === "m") toggleMusic();
+      if (k === "s") toggleSounds();
     };
     let timer = 0;
     const wake = () => {
@@ -42,20 +45,21 @@ export function Corner() {
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointermove", wake);
     };
-  }, [toggleTheme, toggleMute]);
+  }, [toggleTheme, toggleMusic, toggleSounds]);
 
-  const themeLabel = `Switch to ${theme === "light" ? "dark" : "light"}`;
-  const soundLabel = muted ? "Unmute" : "Mute";
+  const buttons = [
+    { key: "M", label: `Turn music ${music ? "off" : "on"}`, icon: music ? MUSIC : NO_MUSIC, toggle: toggleMusic },
+    { key: "S", label: `Turn sounds ${sounds ? "off" : "on"}`, icon: sounds ? SOUND : SILENT, toggle: toggleSounds },
+    { key: "T", label: `Switch to ${theme === "light" ? "dark" : "light"}`, icon: theme === "light" ? MOON : SUN, toggle: toggleTheme },
+  ];
   return (
     <div className="corner" data-idle={idle}>
-      <button type="button" onClick={toggleMute} aria-label={soundLabel} aria-keyshortcuts="M" title={`${soundLabel} (M)`}>
-        <Icon d={muted ? SILENT : SOUND} />
-        <kbd aria-hidden="true">M</kbd>
-      </button>
-      <button type="button" onClick={toggleTheme} aria-label={themeLabel} aria-keyshortcuts="T" title={`${themeLabel} (T)`}>
-        <Icon d={theme === "light" ? MOON : SUN} />
-        <kbd aria-hidden="true">T</kbd>
-      </button>
+      {buttons.map(({ key, label, icon, toggle }) => (
+        <button key={key} type="button" onClick={toggle} aria-label={label} aria-keyshortcuts={key} title={`${label} (${key})`}>
+          <Icon d={icon} />
+          <kbd aria-hidden="true">{key}</kbd>
+        </button>
+      ))}
     </div>
   );
 }

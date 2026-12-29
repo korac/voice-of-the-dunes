@@ -17,7 +17,8 @@ const fragmentShader = /* glsl */ `
 in vec3 vDir;
 out vec4 outColor;
 uniform vec3 sunDir, moonDir;
-uniform float sunRadius, moonRadius, stars, time, dayPhase;
+uniform float sunRadius, moonRadius, stars, time, dayPhase, eclipse;
+uniform vec3 moons[2];
 ${noiseGLSL}
 ${skyGLSL}
 
@@ -194,14 +195,29 @@ void main() {
     c += (night + milk.rgb * 0.062) * clear;
   }
 
-  // Sun: white-hot heart, yellow edge, squashed a little by the thick air.
+  // Sun: cream in the middle, yellow towards the edge and the ground, squashed a little by the thick air.
   vec2 toSun = lens - onLens(sunDir);
   toSun.y *= 1.07;
   float sr = length(toSun);
-  float disc = 1.0 - smoothstep(sunRadius - lensPixel, sunRadius + lensPixel, sr);
-  disc *= onDuty(sunDir);
-  vec3 sunCol = mix(vec3(3.4, 2.7, 1.55), vec3(2.3, 1.05, 0.16), smoothstep(0.35, 1.0, sr / sunRadius));
+  vec2 s = toSun / sunRadius;
+  float r = sr / sunRadius;
   float low = smoothstep(-0.075, 0.0, sunDir.y);
+  // The air around it burns, so its edge melts into light. Hardly any is left in an eclipse.
+  float around = max(r - 1.0, 0.0);
+  c += vec3(1.0, 0.43, 0.07) * (0.60 * exp(-around * 2.4) + 0.26 * exp(-around * 0.6)) * low * onDuty(sunDir) * (1.0 - 0.9 * eclipse);
+  float melt = mix(0.055, 0.0, eclipse) + lensPixel / sunRadius;
+  float disc = 1.0 - smoothstep(1.0 - melt, 1.0 + melt, r);
+  disc *= onDuty(sunDir);
+  // The moons in front of it. Beyond its edge they are lost in the glow of the air.
+  float rim = 1.5 * lensPixel / sunRadius;
+  for (int i = 0; i < 2; i++) disc *= smoothstep(-rim, rim, length(s - moons[i].xy) - moons[i].z);
+  float warm = clamp(0.75 * r * r - 0.38 * s.y, 0.0, 1.0);
+  vec3 sunCol = mix(vec3(1.75, 1.32, 0.56), vec3(1.65, 0.72, 0.10), warm);
+  // Thin bars of dust drift across the lower half.
+  float bars = noise(vec2(s.x * 1.1 + time * 0.012, s.y * 10.0 + 40.0)) * 0.65 + noise(vec2(s.x * 2.7 - time * 0.009, s.y * 24.0 + 9.0)) * 0.35;
+  bars = smoothstep(0.50, 0.78, bars) * smoothstep(0.25, -0.45, s.y);
+  sunCol = mix(sunCol, vec3(1.25, 0.42, 0.03), 0.6 * bars);
+  sunCol = mix(sunCol, vec3(2.0, 1.55, 0.95), eclipse); // thin enough to look into
   c = mix(c, sunCol * mix(vec3(0.7, 0.2, 0.08), vec3(1.0), low), disc);
 
   // Moon. Dust-covered, so its lit face is evenly bright right up to the edge,

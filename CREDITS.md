@@ -4,8 +4,9 @@ Everything not listed here (terrain, sky, device, creature, sand, sounds) is gen
 
 | Asset | Source | Licence |
 |---|---|---|
-| Jost typeface | [Jost* by Owen Earl, indestructible type*](https://github.com/indestructible-type/Jost), via `@fontsource-variable/jost` | SIL Open Font License 1.1 |
+| Josefin Sans typeface | [Josefin Sans by the Josefin Sans Project Authors](https://github.com/ThomasJockin/JosefinSansFont-master), via `@fontsource-variable/josefin-sans` | SIL Open Font License 1.1 |
 | Hand model (`src/assets/hand.glb`), restyled as a glove | [WebXR Input Profiles, generic hand](https://github.com/immersive-web/webxr-input-profiles), `@webxr-input-profiles/assets` 1.0.20 | MIT, notice below |
+| Music (`src/assets/music/`) | Film recordings, shortened | **None. License or replace before publishing.** |
 
 ## MIT License, WebXR Input Profiles
 

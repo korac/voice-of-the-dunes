@@ -1,17 +1,21 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { BlendFunction, BloomEffect, Effect, EffectComposer, EffectPass, KernelSize, RenderPass } from "postprocessing";
 import * as THREE from "three";
-import { darkness } from "../game/round";
+import { darkness, round } from "../game/round";
 import { env } from "./env";
 
-/** Tone curve, vignette and grain in one pass, so colours stay close to the palette. */
+/**
+ * Tone curve, vignette and grain in one pass, so colours stay close to the palette. Also the
+ * blur behind the title: a CSS filter over a moving canvas costs up to half the frame rate.
+ */
 class FilmEffect extends Effect {
   constructor() {
     super(
       "FilmEffect",
       /* glsl */ `
-      uniform float seed, dark;
+      uniform float seed, dark, blur;
+      uniform vec4 panel; // left, bottom, right, top
       float filmHash(vec2 p) {
         vec3 q = fract(vec3(p.xyx) * 0.1031);
         q += dot(q, q.yzx + 33.33);
@@ -19,6 +23,23 @@ class FilmEffect extends Effect {
       }
       void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
         vec3 c = inputColor.rgb;
+        if (blur > 0.0 && all(greaterThan(uv, panel.xy)) && all(lessThan(uv, panel.zw))) {
+          // A spiral of samples, turned a little from pixel to pixel so that it never shows.
+          float turn = 6.2832 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          vec3 sum = vec3(0.0);
+          float weights = 0.0;
+          for (int i = 0; i < 14; i++) {
+            float r = sqrt((float(i) + 0.5) / 14.0);
+            float a = float(i) * 2.39996 + turn;
+            vec3 seen = texture(inputBuffer, uv + r * blur * vec2(cos(a), sin(a)) / vec2(aspect, 1.0)).rgb;
+            // Bright points count less, or every star becomes a clump of speckles.
+            float w = exp(-2.2 * r * r) / (1.0 + 8.0 * dot(seen, seen));
+            sum += w * seen;
+            weights += w;
+          }
+          // Bloom is soft already.
+          c += sum / weights - texture(inputBuffer, uv).rgb;
+        }
         vec2 v = (uv - vec2(0.5, 0.54)) * vec2(1.0, 0.86);
         c *= mix(1.0, 0.42, smoothstep(0.28, 0.86, length(v)));
         c *= 1.0 - dark;
@@ -34,12 +55,17 @@ class FilmEffect extends Effect {
         g += n * mix(0.026, 0.012, luma);
         outputColor = vec4(pow(max(g, 0.0), vec3(2.2)), 1.0);
       }`,
-      { blendFunction: BlendFunction.SRC, uniforms: new Map([["seed", new THREE.Uniform(0)], ["dark", new THREE.Uniform(0)]]) },
+      { blendFunction: BlendFunction.SRC, uniforms: new Map<string, THREE.Uniform>([["seed", new THREE.Uniform(0)], ["dark", new THREE.Uniform(0)], ["blur", new THREE.Uniform(0)], ["panel", new THREE.Uniform(new THREE.Vector4())]]) },
     );
   }
 }
 
+/** How far the blur reaches, in heights of the window, and how fast it clears with the title. */
+const BLUR = 0.014;
+const CLEARS = 0.7;
+
 export function Finish() {
+  const blur = useRef(1);
   const { gl, scene, camera, size, viewport } = useThree();
   const { composer, bloom, film } = useMemo(() => {
     const composer = new EffectComposer(gl, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
@@ -64,6 +90,10 @@ export function Finish() {
     bloom.intensity = env.bloom.value;
     film.uniforms.get("seed")!.value = Math.floor(env.time.value * 24) % 97;
     film.uniforms.get("dark")!.value = darkness();
+    blur.current = round.phase === "title" ? 1 : Math.max(blur.current - delta / CLEARS, 0);
+    film.uniforms.get("blur")!.value = BLUR * blur.current;
+    const panel = blur.current > 0 && document.querySelector(".title")?.getBoundingClientRect();
+    if (panel) film.uniforms.get("panel")!.value.set(panel.left / size.width, 1 - panel.bottom / size.height, panel.right / size.width, 1 - panel.top / size.height);
     composer.render(delta);
   }, 1);
   return null;

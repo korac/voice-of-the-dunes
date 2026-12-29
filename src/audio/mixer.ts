@@ -15,24 +15,33 @@ export type Hearing = {
 /** The whole soundscape on one context. */
 export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
   const kit = createKit(ctx);
-  const limiter = ctx.createDynamicsCompressor();
-  limiter.threshold.value = -9;
-  limiter.ratio.value = 12;
-  limiter.attack.value = 0.003;
-  limiter.release.value = 0.22;
-  const master = kit.gain(1, destination);
-  // Whatever the limiter is too slow for is rounded off instead of clipped.
-  const round = ctx.createWaveShaper();
-  round.curve = Float32Array.from({ length: 2049 }, (_, i) => {
-    const x = (i / 1024 - 1) * 2;
-    return Math.abs(x) < 0.6 ? x : Math.sign(x) * (0.6 + 0.38 * Math.tanh((Math.abs(x) - 0.6) / 0.38));
-  });
-  limiter.connect(kit.gain(0.5, round));
-  round.connect(master);
+  /** The last step before the ears, or before a recording: keeps the loudest moments in bounds. */
+  const finish = (out: AudioNode) => {
+    // Whatever the limiter is too slow for is rounded off instead of clipped.
+    const round = ctx.createWaveShaper();
+    round.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+      const x = (i / 1024 - 1) * 2;
+      return Math.abs(x) < 0.6 ? x : Math.sign(x) * (0.6 + 0.38 * Math.tanh((Math.abs(x) - 0.6) / 0.38));
+    });
+    round.connect(out);
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -9;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.22;
+    limiter.connect(kit.gain(0.5, round));
+    return limiter;
+  };
+  // The desert and the music are switched on and off apart from each other.
+  const heard = finish(destination);
+  const switches = { sounds: kit.gain(1, heard), music: kit.gain(1, heard) };
+  const sounding = kit.gain(1, switches.sounds);
+  const playing = kit.gain(1, switches.music);
   // Swallowed: everything outside goes dull and far away.
-  const muffle = kit.filter("lowpass", 20000, 0.3, limiter);
-  const main = kit.gain(0.72, muffle);
-  const inside = kit.gain(0.72, limiter);
+  const muffles = [kit.filter("lowpass", 20000, 0.3, sounding), kit.filter("lowpass", 20000, 0.3, playing)];
+  const main = kit.gain(0.72, muffles[0]);
+  const song = kit.gain(0.72, muffles[1]);
+  const inside = kit.gain(0.72, sounding);
   const tail = kit.hollow(3.2, kit.gain(1.5, main));
 
   // Wind. By day a wide, warm rush; at night a thin, cold whistle.
@@ -94,9 +103,18 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
 
   return {
     ctx,
-    /** Everything you would hear, whether muted or not. */
-    full: round,
-    kit, master, main, tail,
+    kit, main, tail,
+    /** Where the music goes in. */
+    song,
+    turn(which: keyof typeof switches, on: boolean) {
+      ease(switches[which].gain, on ? 1 : 0, 0.03);
+    },
+    /** Sends everything there, switched off or not. */
+    record(out: AudioNode) {
+      const all = finish(out);
+      sounding.connect(all);
+      playing.connect(all);
+    },
     fist: (r: number, pan: number, at = ctx.currentTime) => {
       const side = ctx.createStereoPanner();
       side.pan.value = pan;
@@ -118,17 +136,23 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
     /** Jaws shut: muffled, then nothing. */
     swallow(at = ctx.currentTime) {
       sounds.swallow(kit, at, inside);
-      muffle.frequency.cancelScheduledValues(at);
-      muffle.frequency.setValueAtTime(9000, at);
-      muffle.frequency.exponentialRampToValueAtTime(140, at + 0.35);
-      main.gain.setTargetAtTime(0, at + 0.3, 0.7);
+      for (const { frequency } of muffles) {
+        frequency.cancelScheduledValues(at);
+        frequency.setValueAtTime(9000, at);
+        frequency.exponentialRampToValueAtTime(140, at + 0.35);
+      }
+      for (const { gain } of [main, song]) gain.setTargetAtTime(0, at + 0.3, 0.7);
     },
     /** A new round, and air to breathe again. */
     surface(at = ctx.currentTime) {
-      muffle.frequency.cancelScheduledValues(at);
-      muffle.frequency.setTargetAtTime(20000, at, 0.35);
-      main.gain.cancelScheduledValues(at);
-      main.gain.setTargetAtTime(0.72, at, 0.5);
+      for (const { frequency } of muffles) {
+        frequency.cancelScheduledValues(at);
+        frequency.setTargetAtTime(20000, at, 0.35);
+      }
+      for (const { gain } of [main, song]) {
+        gain.cancelScheduledValues(at);
+        gain.setTargetAtTime(0.72, at, 0.5);
+      }
     },
     placeDevice(x: number, y: number, z: number) {
       post.positionX.value = x;

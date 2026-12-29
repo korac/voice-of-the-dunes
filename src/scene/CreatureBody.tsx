@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { config } from "../config";
 import { round, strikeTime } from "../game/round";
 import { createCreature, creature, creatureFacing, creatureHead, poseCreature } from "./creatureModel";
+import { env } from "./env";
 import { ground } from "./ground";
 import { ridge } from "./ridge";
 import { warmingUp } from "./shader";
@@ -15,16 +16,14 @@ const ramp = THREE.MathUtils.smoothstep;
 function heave(t: number) {
   const { strike, ending } = round.creature!;
   const R = strike.radius;
-  const [hill, hole, funnel] = ground.swells.value;
+  const [hill, hole, slump] = ground.swells.value;
   if (ending === "below") {
-    // The land lifts as it passes under. Then a bowl opens at the player's feet and spreads,
-    // until everything around slides into it.
-    const wide = ramp(t, S.fall - 2, S.fall + 2.2);
+    ground.pit.value = R * 0.53;
+    // The land lifts as it passes under. Then the sand at the player's feet gives way, the pit
+    // spreads as wide as the mouth, and all around it the land leans in.
     hill.set(0, 0, R * 1.9, R * 0.06 * ramp(t, 0, 2.5));
-    hole.set(0, 0, R * THREE.MathUtils.lerp(0.1, 0.78, wide), -R * (0.03 * ramp(t, 1.8, S.fall) + 0.95 * ramp(t, S.fall - 0.2, S.below - 1)));
-    // Steep around the player: walls of sand sliding in from all sides.
-    const steep = ramp(t, S.fall - 1.6, S.fall + 1.4);
-    funnel.set(0, 0, THREE.MathUtils.lerp(3, R * 0.24, steep), -R * 0.17 * steep);
+    hole.set(0, 0, -R * THREE.MathUtils.lerp(0.14, 0.53, ramp(t, S.fall - 1, S.fall + 2.4)), -(strike.fallen(t) + strike.loose(t) + 0.02 * R * ramp(t, 2.2, S.fall)));
+    slump.set(0, 0, R * 1.2, -R * 0.1 * ramp(t, S.fall - 1.5, S.fall + 3));
     return;
   }
   // The sand bulges a little under its lower lip. The player's own patch stays.
@@ -52,6 +51,7 @@ export function CreatureBody() {
     // From below the player ends up inside, and looks back up through it.
     creature.gullet.value = c.ending === "below" ? 3 : 1.2;
     creature.coarse.value = c.ending === "below" ? 0.5 : 1;
+    creature.lamp.value = c.ending === "below" ? 1 + 2.4 * (1 - env.dayPhase.value) : 1;
     heave(t);
   });
   return <primitive object={body} />;

@@ -27,12 +27,20 @@ in vec4 velocity; // velocity, weight
 in vec4 info;     // birth, life, size, strength
 uniform float time;
 ${windGLSL}
+/** Seconds as the dust feels them. What is meant to last comes almost to rest. */
+float calm(float t) {
+#ifdef LASTING
+  return 7.0 * (1.0 - exp(-t / 7.0)) + 0.12 * t;
+#else
+  return t;
+#endif
+}
 /** Position after t seconds. Light dust is stopped by the air and taken by the wind. */
 vec3 fly(float t) {
   float drag = mix(1.7, 0.25, velocity.w);
   vec3 at = start.xyz + velocity.xyz * (1.0 - exp(-drag * t)) / drag;
   at.y -= 4.9 * velocity.w * t * t;
-  at += WIND * (1.0 - velocity.w) * t * 0.9;
+  at += WIND * (1.0 - velocity.w) * calm(t) * 0.9;
   return at;
 }
 `;
@@ -66,7 +74,7 @@ const puffVertex = /* glsl */ `
 ${flightGLSL}
 out vec2 vUv;
 out vec3 vWorld;
-out float vAlpha, vSeed, vSize, vFloor, vRaised;
+out float vAlpha, vSeed, vSize, vFloor, vRaised, vClock;
 uniform sampler2D surface;
 uniform vec4 mouth;
 uniform vec3 mouthDir;
@@ -76,7 +84,16 @@ void main() {
   float life = t / info.y;
   if (t < 0.0 || life > 1.0 || info.w <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec3 at = fly(t);
+  vClock = info.x + calm(t);
+#ifdef LASTING
+  // It opens up quickly, then hangs there: it sinks and thins out too slowly to see.
+  float size = info.z * (0.6 + 0.9 * (1.0 - exp(-t / 2.2)) + 0.5 * life);
+  float shown = smoothstep(0.0, 0.7, t) * pow(1.0 - life, 1.3);
+  at.y = mix(at.y, start.w, 0.7 * life);
+#else
   float size = info.z * (0.35 + 1.65 * sqrt(life));
+  float shown = smoothstep(0.0, 0.08, life) * pow(1.0 - life, 1.3);
+#endif
   vSeed = fract(info.x * 7.31 + start.x * 3.7 + start.z * 1.9 + velocity.x);
   at.y = max(at.y, start.w + size * 0.12);
   vec4 view = viewMatrix * vec4(at, 1.0);
@@ -90,8 +107,8 @@ void main() {
   vUv = position.xy * 2.0;
   vWorld = (inverse(viewMatrix) * view).xyz;
   vSize = size;
-  // Very close dust would only be a flat veil that costs a lot to draw.
-  vAlpha = info.w * smoothstep(0.0, 0.08, life) * pow(1.0 - life, 1.3) * smoothstep(0.2, 1.0 + size * 0.35, -view.z);
+  // Very close dust would only be a flat veil that costs a lot to draw, cut to pieces by what it hangs on.
+  vAlpha = info.w * shown * smoothstep(0.2 + size * 0.3, 1.0 + size * 0.85, -view.z);
   // The big cloud thins out before it reaches the player, or it would hide everything.
   vAlpha *= mix(1.0, smoothstep(0.7, 2.2, -view.z / size), raised);
   if (vAlpha < 0.01) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -112,18 +129,31 @@ void main() {
 const puffFragment = /* glsl */ `
 in vec2 vUv;
 in vec3 vWorld;
-in float vAlpha, vSeed, vSize, vFloor, vRaised;
+in float vAlpha, vSeed, vSize, vFloor, vRaised, vClock;
 out vec4 outColor;
 uniform vec3 key, fill, bounce, keyDir, sunDir;
 uniform float time, dayPhase;
 uniform sampler2D surface;
+uniform vec4 worm;
 ${noiseGLSL}${skyGLSL}${hazeGLSL}${polarGLSL}${swellGLSL}
 void main() {
   float r = dot(vUv, vUv);
   if (r > 1.0 || (1.0 - r) * (1.0 - r) * vAlpha < 0.01) discard;
-  float billow = noise(vUv * 2.1 + vSeed * 91.0 + time * 0.12) * 0.62 + noise(vUv * 5.3 - vSeed * 57.0) * 0.38;
+  float billow = noise(vUv * 2.1 + vSeed * 91.0 + vClock * 0.12) * 0.62;
   vec3 right = normalize(vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]));
   vec3 up = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]));
+  // Any big cloud has folds of its own, lighter and darker, or it would look cut out of paper.
+  float big = smoothstep(4.0, 9.0, vSize) * (1.0 - vRaised);
+  float tone = 1.0;
+  if (big < 1.0) billow += noise(vUv * 5.3 - vSeed * 57.0) * 0.38 * (1.0 - big);
+  if (big > 0.0) {
+    vec2 q = vec2(dot(vWorld, right), dot(vWorld, up) - vClock * 1.6) / max(1.0, 0.6 + 0.32 * worm.z);
+    q += 1.7 * sin(q.yx / 4.1 + vec2(vClock * 0.2, 2.0)) + 0.8 * sin(q.yx / 1.9 + 4.0);
+    float fine = noise(q / 2.9 + 11.0);
+    float fold = noise(q / 7.5) * 0.6 + fine * 0.4;
+    billow = mix(billow, billow * 0.55 + fold * 0.45 + fine * 0.21, big);
+    tone = mix(1.0, (0.5 + 0.95 * smoothstep(0.22, 0.75, fold)) * (0.84 + 0.32 * fract(vSeed * 13.0)), big);
+  }
   if (vRaised > 0.0) {
     // Off the hill of a giant many of them make one cloud: they share its billows, which climb.
     vec2 q = vec2(dot(vWorld, right), dot(vWorld, up) - time * 5.0);
@@ -135,6 +165,7 @@ void main() {
   float a = smoothstep(0.14, 0.62, body * (0.10 + 1.75 * billow)) * vAlpha * mix(1.0, 1.4, dayPhase);
   // In the big cloud no single one may show its round edge.
   a = mix(a, body * smoothstep(0.26, 0.68, billow + 0.22 * body) * vAlpha * 1.15, vRaised);
+  a = mix(a, smoothstep(0.02, 0.5, body) * smoothstep(0.24, 0.62, billow + 0.3 * body - 0.06) * vAlpha, big * smoothstep(1.4, 2.2, worm.z));
   // It thins out towards the sand, so no straight edge shows where the two meet.
   float sand = textureLod(surface, toPolar(vWorld.xz), 0.0).x + ${groundY.toFixed(6)} + swellAt(vWorld.xz).x;
   sand = max(sand, vFloor);
@@ -147,10 +178,13 @@ void main() {
   float lit = 0.30 + 0.70 * smoothstep(-0.5, 0.9, dot(n, keyDir));
   float through = pow(max(dot(d, sunDir), 0.0), 6.0) * (1.0 - dayPhase);
   vec3 c = vec3(0.45, 0.40, 0.355) * (key * (0.42 * lit + 0.7 * through) + fill * mix(1.3, 2.6, dayPhase) + bounce * 1.6);
+  // Little light gets down to its foot.
+  c *= tone * mix(1.0, 0.62 + 0.38 * smoothstep(0.0, 1.1 * vSize, vWorld.y - sand), big);
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), a);
 }`;
 
-function pool(count: number, soft: boolean) {
+function pool(count: number, soft: boolean, lasting = false) {
+  const define = lasting ? "#define LASTING\n" : "";
   const attributes = { start: 0, velocity: 1, info: 2 };
   const data = Object.keys(attributes).map(() => new Float32Array(count * 4));
   const geometry = soft ? new THREE.InstancedBufferGeometry() : new THREE.BufferGeometry();
@@ -167,7 +201,7 @@ function pool(count: number, soft: boolean) {
   } else geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
 
   const material = soft
-    ? airShader({ vertexShader: puffVertex, fragmentShader: puffFragment, uniforms: { surface, swells: ground.swells, mouth: ridge.mouth, mouthDir: ridge.mouthDir } })
+    ? airShader({ vertexShader: define + puffVertex, fragmentShader: puffFragment, uniforms: { surface, swells: ground.swells, mouth: ridge.mouth, mouthDir: ridge.mouthDir, worm: ridge.worm } })
     : airShader({ vertexShader: grainVertex, fragmentShader: grainFragment, uniforms: { pixels: { value: 1 } } });
   const object = soft ? new THREE.Mesh(geometry, material) : new THREE.Points(geometry, material);
   object.frustumCulled = false;
@@ -219,6 +253,9 @@ function pool(count: number, soft: boolean) {
 }
 
 export const grains = pool(9000, false);
-export const puffs = pool(1400, true);
+export const puffs = pool(1800, true);
+/** The trail. It has a place of its own, so nothing else uses it up before the round is over. */
+export const trails = pool(1800, true, true);
 grains.object.renderOrder = 21;
 puffs.object.renderOrder = 20;
+trails.object.renderOrder = 19;

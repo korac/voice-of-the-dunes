@@ -20,6 +20,9 @@ export type Strike = {
   at: (s: number, time: number, out: THREE.Vector3) => THREE.Vector3;
   /** Seconds at which the head is closest to the player. */
   close: number;
+  /** From below: how far the player has fallen, and how far the sand under them is ahead. */
+  fallen: (time: number) => number;
+  loose: (time: number) => number;
   /** Seconds at which the arms go up, and down again. */
   brace: [number, number];
 };
@@ -43,12 +46,18 @@ export function approachAt(path: Path, last: number, t: number, seconds: number 
 export function planStrike(c: Pick<Creature, "length" | "ending">, path: Path): Strike {
   const R = radiusOf(c.length);
   if (c.ending === "below") {
-    // Straight up, mouth first, around the player.
+    // It lies still under the player, upright, its mouth open and full of sand. The sand runs
+    // down into it and takes the player along. Its lip stays below the lowest sand around.
     const ground = height(0, 0);
-    const slowEnd = (t: number) => 1 - Math.pow(1 - t, 1.7);
+    let rim = ground;
+    for (let i = 0; i < 48; i++) for (const r of [0.7, 0.9, 1.1]) rim = Math.min(rim, height(Math.sin(i / 48 * 2 * Math.PI) * r * R, Math.cos(i / 48 * 2 * Math.PI) * r * R));
+    rim -= 0.12 * R;
+    const depth = ground - rim + 1.45 * R;
     return {
       radius: R,
-      head: (t) => ground + (t < S.fall ? lerp(-3, -0.85, clamp(t / S.fall, 0, 1)) : lerp(-0.85, 0.75, slowEnd(clamp((t - S.fall) / (S.below - S.fall - 0.8), 0, 1)))) * R,
+      head: () => rim,
+      fallen: (t) => depth * clamp((t - S.fall) / (S.below - S.fall), 0, 1.2) ** 1.7,
+      loose: (t) => 0.3 * R * ramp(t, S.fall, S.fall + 3.4),
       out: () => 0,
       open: (t) => 1 - ramp(t, S.below - 1.8, S.below - 0.1),
       at: (s, _, out) => out.set(0, s, 0),
@@ -108,7 +117,10 @@ export function planStrike(c: Pick<Creature, "length" | "ending">, path: Path): 
     radius: R,
     head,
     out: (t) => ramp(t, -A.emerge, -A.emerge * 0.45),
-    open: (t) => lerp(0.12, gape, ramp(t, -A.emerge * 0.6, S.shown + 0.6)) * (missed ? 1 - 0.75 * ramp(t, close - 0.1, close + 0.8) : 1 - 0.35 * ramp(t, seconds - 0.45, seconds)),
+    fallen: () => 0,
+    loose: () => 0,
+    // It opens as wide as it can for the device, and shuts once it has it.
+    open: (t) => (missed ? lerp(gape, 1, ramp(t, close - 1.6, close - 0.2)) / gape : 1) * lerp(0.12, gape, ramp(t, -A.emerge * 0.6, S.shown + 0.6)) * (missed ? 1 - 0.75 * ramp(t, close + 0.15, close + 1) : 1 - 0.35 * ramp(t, seconds - 0.45, seconds)),
     at(s, t, out) {
       const k = clamp(s - from, 0, count - 1.001);
       const i = Math.floor(k);

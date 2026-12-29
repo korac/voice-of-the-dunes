@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { loadAudio } from "../audio";
 import { pointer, start } from "../game/controls";
 import { saveClip } from "../game/clip";
 import { names, resultLine } from "../names";
 import { useStore } from "../state";
+import { SongLabel } from "./SongLabel";
 
 /** The ring at the pointer: small on touchable sand, filling while the button is held. */
 function Ring() {
@@ -77,9 +79,28 @@ function Result() {
   );
 }
 
+function Headphones() {
+  return (
+    <svg viewBox="0 0 234 182" fill="currentColor" aria-hidden="true">
+      <path d="M20 96C20 41 63 1 117 1s97 40 97 95h-9C201 50 163 18 117 18S33 50 29 96Z" />
+      <path d="M15 105v55q0 2-2 2h-1a12 12 0 0 1-12-12v-35a12 12 0 0 1 12-12h1q2 0 2 2ZM219 105v55q0 2 2 2h1a12 12 0 0 0 12-12v-35a12 12 0 0 0-12-12h-1q-2 0-2 2Z" />
+      <rect x="20" y="93" width="24" height="79" rx="9" />
+      <rect x="190" y="93" width="24" height="79" rx="9" />
+      <path stroke="currentColor" strokeWidth="7" strokeLinecap="round" d="M57 128v8M69 126v12M81 118.5v27M93 101.5v61M105 111.5v41M117 87v90M129 111.5v41M141 101.5v61M153 118.5v27M165 126v12M177 128v8" />
+    </svg>
+  );
+}
+
 export function Overlay() {
   const phase = useStore((s) => s.phase);
+  const entered = useStore((s) => s.entered);
   const hint = useHint();
+
+  // Once the scene is up, so that the drums start right with the first click.
+  useEffect(() => {
+    const timer = setTimeout(loadAudio, 700);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     document.body.dataset.phase = phase;
@@ -96,10 +117,12 @@ export function Overlay() {
     <>
       <header className="title" data-shown={phase === "title"}>
         <h1>{names.title}</h1>
-        <p>Click to begin</p>
+        <p className="headphones">Headphones recommended<Headphones /></p>
+        <p className="begin">{entered ? "Click to begin" : "Click to enter"}</p>
       </header>
       <p className="hint" data-shown={!!hint} aria-live="polite">{hint && hints[hint]}</p>
       <Result />
+      <SongLabel />
       {(phase === "probe" || phase === "wind") && <Ring />}
     </>
   );

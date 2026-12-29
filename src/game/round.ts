@@ -1,4 +1,5 @@
 import { config } from "../config";
+import { nextSong, song } from "../song";
 import { findPath, type Path } from "./path";
 import { approachAt, approachSeconds, planStrike, radiusOf, type Strike } from "./strike";
 import { pickSpot, resonanceMap, type Point } from "./resonance";
@@ -90,7 +91,9 @@ function enter(phase: Phase) {
 /** Leave the title, or start over after a result. */
 export function begin() {
   if (round.phase !== "title" && round.phase !== "result") return;
-  Object.assign(round, fresh(round.spot), { again: round.phase === "result" });
+  const again = round.phase === "result";
+  if (again) nextSong();
+  Object.assign(round, fresh(round.spot), { again });
   enter("probe");
 }
 
@@ -99,10 +102,28 @@ export function strike(at: Point, held = 0) {
   if (round.phase === "probe") round.next = { ...at, held };
 }
 
-function summon(kind: { length: number; ending: Ending }): Creature {
-  const path = findPath(kind.ending, radiusOf(kind.length));
+function summon(kind: { length: number; ending: Ending }, device: Point): Creature {
+  const path = findPath(kind.ending, radiusOf(kind.length), device);
   const [x, z] = path.points[0];
   return { ...kind, path, strike: planStrike(kind, path), s: 0, deep: 0, x, z, distance: Math.hypot(x, z) };
+}
+
+/** When the jaws meet, or it is closest, in seconds of the strike. */
+export const jawsAt = (c: Creature) => (c.ending === "missed" ? c.strike.close : S[c.ending] - 0.2);
+
+/** How long until then, while the device pounds. Negative afterwards. */
+export function untilJaws() {
+  const { phase, time, creature: c } = round;
+  if (!c || (phase !== "wait" && phase !== "approach" && phase !== "strike")) return null;
+  const strike = jawsAt(c) - time;
+  if (phase === "strike") return strike;
+  return strike + approachSeconds(c.ending) + (phase === "wait" ? round.waitSeconds : 0);
+}
+
+/** The nearest wait that puts the device on the beat of the song, which ends with the jaws. */
+function onBeat(wait: number, c: Creature) {
+  const rest = approachSeconds(c.ending) + jawsAt(c) - song.beat - config.device.first;
+  return Math.round((wait + rest) / song.every) * song.every - rest;
 }
 
 export function plant(at: Point) {
@@ -111,10 +132,25 @@ export function plant(at: Point) {
   round.fist = round.next = null;
   round.device = { ...at, resonance };
   const [least, most] = [0, 1].map((i) => mix(C.waitPoor[i], C.waitGood[i], resonance));
-  round.waitSeconds = mix(least, most, Math.random());
-  round.creature = summon(pickCreature(resonance));
+  round.creature = summon(pickCreature(resonance), at);
+  round.waitSeconds = onBeat(C.alone + mix(least, most, Math.random()), round.creature);
   enter("wind");
   tell({ type: "plant", at, resonance });
+}
+
+/**
+ * The ring that winds the spring: how often it was pulled, in whole and part pulls, and
+ * where the hand is, from 0 to 1 along a pull. `back` is how far along its way back it is.
+ */
+export function crank() {
+  const { stroke, pull } = config.device.winding;
+  const strokes = (round.wound * C.windSeconds) / stroke + 1e-6;
+  const pulls = Math.floor(strokes);
+  const part = strokes - pulls;
+  const even = Math.min(part / pull, 1);
+  const along = mix(even, ramp(0, 1, even), 0.5);
+  const back = Math.max((part - pull) / (1 - pull), 0);
+  return { even: pulls + even, turned: pulls + along, hand: along * (1 - ramp(0, 1, back)), back };
 }
 
 /** It pounds until the creature has it, `ahead` seconds from now. */
@@ -125,7 +161,8 @@ export function deviceStands(ahead = 0) {
 }
 
 function pound(dt: number) {
-  const { every, first, haul } = config.device;
+  const { first, haul } = config.device;
+  const { every } = song;
   const before = round.pounding;
   round.pounding += dt;
   const passed = (at: number) => Math.floor((before - at) / every) < Math.floor((round.pounding - at) / every);
@@ -242,7 +279,7 @@ export const debug = { speed: 1, view: null as null | { from: number[]; to: numb
 export function stage(length: number, ending: Ending, time = 0, at: Point = { x: 0.5, z: -1.35 }) {
   round.phase = "probe";
   plant(at);
-  round.creature = summon({ length, ending });
+  round.creature = summon({ length, ending }, at);
   round.wound = 1;
   enter("strike");
   round.time = time;
