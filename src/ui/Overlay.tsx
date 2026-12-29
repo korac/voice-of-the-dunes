@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { loadAudio } from "../audio";
 import { pointer, start } from "../game/controls";
-import { saveClip } from "../game/clip";
+import { saveClip, saveFile } from "../game/clip";
 import { names, resultLine } from "../names";
+import { designName, favourite, remember } from "../share/design";
 import { useStore } from "../state";
 import { SongLabel } from "./SongLabel";
 
@@ -66,15 +67,43 @@ function Result() {
   const shown = useStore((s) => s.phase === "result");
   const result = useStore((s) => s.result);
   const clip = useStore((s) => s.clip);
+  const cards = useStore((s) => s.cards);
+  const [design, setDesign] = useState(favourite);
+  const card = cards.find((c) => c.design === design) ?? cards[0];
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [card]);
   const line = result ? resultLine(result.length, result.ending === "missed") : "";
+  /** A page cannot attach a picture to a post. It can leave it in the clipboard. */
+  const share = async (e: React.MouseEvent) => {
+    if (!card || !("ClipboardItem" in window)) return;
+    e.preventDefault();
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": card.blob })]);
+      setCopied(true);
+    } catch {
+      // Then the post goes without it.
+    }
+    window.open(shareLink(line), "_blank", "noopener");
+  };
   return (
-    <section className="result" data-shown={shown} data-ending={result?.ending}>
+    <section className="result" data-shown={shown} data-ending={result?.ending} data-card={!!card}>
       <h2>{line}</h2>
+      {card && <img src={card.url} alt="" width="1600" height="900" />}
+      {card && (
+        <div className="cards" role="group" aria-label="Pictures" inert={!shown}>
+          {cards.map((c) => (
+            <button key={c.design} type="button" aria-label={designName(c.design, result?.ending)} title={designName(c.design, result?.ending)} aria-pressed={c === card} onClick={() => { setDesign(c.design); remember(c.design); }}>
+              <img src={c.url} alt="" width="1600" height="900" />
+            </button>
+          ))}
+        </div>
+      )}
       <div className="actions" inert={!shown}>
-        <a href={shareLink(line)} target="_blank" rel="noopener">Share on X</a>
+        <a href={shareLink(line)} target="_blank" rel="noopener" onClick={share}>Share on X</a>
+        {card && <button type="button" onClick={() => saveFile(card.blob, line)}>Save image</button>}
         {clip && <button type="button" onClick={() => saveClip(clip, line)}>Save clip</button>}
       </div>
-      <p>Click to try again</p>
+      <p aria-live="polite">{copied ? "Image copied. Paste it into your post." : "Click to try again"}</p>
     </section>
   );
 }

@@ -91,6 +91,15 @@ p, h1, h2 { margin: 0; }
 .result { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; padding: 0 24px; text-align: center; }
 .result[data-shown="true"] { transition-duration: 1.6s; }
 .result h2 { font-size: clamp(28px, 3.6vw, 64px); font-weight: 300; letter-spacing: 0.02em; line-height: 1.2; text-wrap: balance; text-shadow: 0 0 30px rgb(0 0 0 / 0.6); }
+/* The picture carries the line itself. */
+.result > img { width: min(66vw, 100vh); height: auto; border-radius: 4px; box-shadow: 0 12px 70px rgb(0 0 0 / 0.55); animation: fade-in 1.8s 0.2s ease-out both; }
+.cards { display: flex; gap: 14px; animation: fade-in 1.2s 1s ease-out both; }
+.cards button { width: 116px; padding: 0; border: 0; border-radius: 3px; background: none; opacity: 0.62; cursor: pointer; transition: opacity 0.2s; }
+.cards button:hover { opacity: 0.85; }
+.cards button[aria-pressed="true"] { opacity: 1; box-shadow: 0 0 0 2px #fff; }
+.cards img { display: block; width: 100%; height: auto; border-radius: 3px; }
+.result[data-card="true"] { gap: 22px; background: rgb(0 0 0 / 0.45); }
+.result[data-card="true"] h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .result p { font-size: 20px; letter-spacing: 0.04em; opacity: 0.75; text-shadow: 0 0 16px rgb(0 0 0 / 0.7); }
 
 .phone { height: 100%; }
@@ -127,7 +136,7 @@ p, h1, h2 { margin: 0; }
   transition: background 0.2s, color 0.2s;
 }
 .actions a:hover, .actions button:hover { background: #fff; color: #14100d; }
-.result[data-shown="true"] .actions { pointer-events: auto; }
+.result[data-shown="true"] :is(.actions, .cards) { pointer-events: auto; }
 
 .hint {
   left: 0;

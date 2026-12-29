@@ -22,7 +22,7 @@ export function updateEclipse(dt: number) {
   const approach = round.creature ? approachSeconds(round.creature.ending) : 0;
   const left = (phase === "wait" ? round.waitSeconds + approach : approach) - round.time;
   if (phase === "wait" || phase === "approach") way = Math.min(way + ((1 - way) * dt) / Math.max(left, dt), 1);
-  else if (phase === "strike" || phase === "result") way = Math.min(way + E.creep * dt, E.linger);
+  else if (phase === "strike" || phase === "result") way = Math.min(Math.max(way, 1) + E.creep * dt, E.linger);
   else way = 0;
 
   E.moons.forEach(({ radius, from, deepest, to }, i) => {

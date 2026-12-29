@@ -18,7 +18,8 @@ import { updateRidge } from "./ridge";
 import { Finish } from "./Finish";
 import { Hands } from "./Hands";
 import { puffs } from "./particles";
-import { countFrame } from "./shader";
+import { countFrame, warmingUp } from "./shader";
+import { staged } from "../share/design";
 import { Quality } from "./Quality";
 import { Sky } from "./Sky";
 import { Terrain } from "./Terrain";
@@ -75,6 +76,10 @@ export function Scene() {
     setCycle(advance(cycle.current!, useStore.getState().theme, dt));
     bake.updateShadow();
     countFrame();
+    if (staged && round.phase === "title" && !warmingUp()) {
+      useStore.setState({ entered: true });
+      stage(staged.length, staged.ending);
+    }
     updateClip(gl.domElement);
   });
 

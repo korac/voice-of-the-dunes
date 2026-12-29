@@ -3,6 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { BlendFunction, BloomEffect, Effect, EffectComposer, EffectPass, KernelSize, RenderPass } from "postprocessing";
 import * as THREE from "three";
 import { darkness, round } from "../game/round";
+import { takeCard } from "../share/card";
 import { env } from "./env";
 
 /**
@@ -95,6 +96,13 @@ export function Finish() {
     const panel = blur.current > 0 && document.querySelector(".title")?.getBoundingClientRect();
     if (panel) film.uniforms.get("panel")!.value.set(panel.left / size.width, 1 - panel.bottom / size.height, panel.right / size.width, 1 - panel.top / size.height);
     composer.render(delta);
+    takeCard({
+      gl, scene, camera: camera as THREE.PerspectiveCamera,
+      draw(light) {
+        film.uniforms.get("dark")!.value = light ? 1 - light : darkness();
+        composer.render(0);
+      },
+    });
   }, 1);
   return null;
 }

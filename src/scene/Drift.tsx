@@ -177,9 +177,9 @@ export function Drift() {
   });
 
   return (
-    <>
+    <group name="drift">
       <primitive object={plumes} frustumCulled={false} renderOrder={10} />
       <primitive object={grains} frustumCulled={false} renderOrder={11} />
-    </>
+    </group>
   );
 }

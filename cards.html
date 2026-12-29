@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pictures</title>
+    <link rel="icon" href="data:," />
+    <!-- For choosing the picture on the result screen. Only on the development server: the build leaves this page out. -->
+    <style>
+      html:root, :root body { height: auto; overflow: visible; }
+      :root body { max-width: 860px; margin: 0 auto; padding: 48px 24px; cursor: auto; }
+      h1 { font-size: 40px; font-weight: 420; }
+      :root p { margin: 8px 0 28px; opacity: 0.8; font-size: 18px; }
+      article { padding: 22px 0 6px; border-top: 1px solid rgb(255 255 255 / 0.2); }
+      :root h2 { font-size: 26px; font-weight: 420; }
+      article p { margin-bottom: 12px !important; }
+      a { display: inline-block; margin: 0 24px 16px 0; color: #ffb45e; font-size: 19px; text-underline-offset: 4px; }
+    </style>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <h1>Pictures for the result screen</h1>
+    <p>Each link starts right at the strike, so the pictures come a few seconds later. All three are there to choose from; the link decides which one comes first. After that, a click starts a normal round. T switches between day and night.</p>
+    <article>
+      <h2>A. The last thing you saw. For the grandfather: from above</h2>
+      <a href="/?card=still&worm=308">Swallowed, 308 m</a><a href="/?card=still&worm=150">Missed, 150 m</a><a href="/?card=still&worm=2598">Grandfather, 2,598 m</a><a href="/?card=still">Play a whole round</a>
+    </article>
+    <article>
+      <h2>B. Film poster</h2>
+      <a href="/?card=poster&worm=308">Swallowed, 308 m</a><a href="/?card=poster&worm=150">Missed, 150 m</a><a href="/?card=poster&worm=2598">Grandfather, 2,598 m</a><a href="/?card=poster">Play a whole round</a>
+    </article>
+    <article>
+      <h2>C. Size chart</h2>
+      <a href="/?card=chart&worm=308">Swallowed, 308 m</a><a href="/?card=chart&worm=150">Missed, 150 m</a><a href="/?card=chart&worm=2598">Grandfather, 2,598 m</a><a href="/?card=chart">Play a whole round</a>
+    </article>
+  </body>
+</html>

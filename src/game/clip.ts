@@ -62,10 +62,11 @@ onRound((e) => {
   }
 });
 
-export function saveClip(clip: Blob, line: string) {
+export const saveClip = saveFile;
+export function saveFile(file: Blob, line: string) {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(clip);
-  link.download = `${names.title}, ${line}.${clip.type.includes("mp4") ? "mp4" : "webm"}`.replaceAll(" ", "-").toLowerCase();
+  link.href = URL.createObjectURL(file);
+  link.download = `${names.title}, ${line}.${file.type.includes("png") ? "png" : file.type.includes("mp4") ? "mp4" : "webm"}`.replace(/[\s,]+/g, "-").toLowerCase();
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }

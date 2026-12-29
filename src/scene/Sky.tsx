@@ -264,7 +264,7 @@ export function Sky() {
   });
   // Drawn after the sand, so pixels hidden behind dunes cost nothing.
   return (
-    <mesh ref={mesh} material={material} renderOrder={5} frustumCulled={false}>
+    <mesh ref={mesh} name="sky" material={material} renderOrder={5} frustumCulled={false}>
       <boxGeometry args={[10, 10, 10]} />
     </mesh>
   );

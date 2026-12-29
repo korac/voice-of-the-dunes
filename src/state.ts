@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { config } from "./config";
 import { onRound, round, type Ending, type Phase } from "./game/round";
+import type { Design } from "./share/design";
 
 export type Theme = "light" | "dark";
 
@@ -12,9 +13,10 @@ const saved = (): Theme => {
   }
 };
 
+export type Card = { design: Design; blob: Blob; url: string };
 export type Result = { length: number; ending: Ending };
 
-type State = { theme: Theme; /** On or off. `sounds` is everything but the music. */ music: boolean; sounds: boolean; entered: boolean; phase: Phase; strikes: number; result: Result | null; clip: Blob | null; toggleTheme: () => void; toggleMusic: () => void; toggleSounds: () => void };
+type State = { theme: Theme; /** On or off. `sounds` is everything but the music. */ music: boolean; sounds: boolean; entered: boolean; phase: Phase; strikes: number; result: Result | null; clip: Blob | null; /** The pictures of the last round, once they are made. */ cards: Card[]; toggleTheme: () => void; toggleMusic: () => void; toggleSounds: () => void };
 
 /** Only what the page itself shows. Everything that changes per frame lives in `round`. */
 export const useStore = create<State>((set, get) => ({
@@ -29,6 +31,7 @@ export const useStore = create<State>((set, get) => ({
   result: null,
   /** The end of the last round, once recorded. */
   clip: null,
+  cards: [],
   toggleTheme: () => {
     const theme = get().theme === "light" ? "dark" : "light";
     try {

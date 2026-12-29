@@ -188,7 +188,7 @@ export function Device() {
   });
 
   return (
-    <group ref={group} scale={SCALE} visible={false}>
+    <group ref={group} name="device" scale={SCALE} visible={false}>
       <mesh geometry={base} material={material} />
       <mesh ref={hammer} geometry={top} material={material} />
       <mesh ref={ring} geometry={collar} material={material} />

@@ -195,6 +195,7 @@ export function createArm(side: 1 | -1, { geometry, joints }: HandData) {
   const sleeve = { from: { value: new THREE.Vector3() }, to: { value: new THREE.Vector3() }, girth: { value: new THREE.Vector2(0.031, 0.043) } };
 
   const group = new THREE.Group();
+  group.name = "hand";
   group.add(mesh, new THREE.Mesh(tube, shader({ vertexShader: sleeveVertex, fragmentShader: sleeveFragment, side: THREE.DoubleSide, uniforms: sleeve })));
   group.traverse((o) => void (o.frustumCulled = false));
 

@@ -9,8 +9,8 @@ import { ground, groundGLSL, surface, swellGLSL } from "./ground";
 import { ridge, ridgeGLSL, ridgeShadowGLSL } from "./ridge";
 import { shader } from "./shader";
 
-const SECTORS = 14;
-const ARC = (280 * Math.PI) / 180; // widest look, at what comes in from the side, plus half of a wide screen
+const SECTORS = 18;
+const ARC = 2 * Math.PI; // the player never looks behind them, but the picture of the round is taken from there
 const COLUMNS = 80;
 /** Rings of vertices: [radius, rows from the previous radius]. Most go where crests are seen against the sky. */
 const RINGS = [
@@ -25,24 +25,22 @@ for (const [to, rows] of RINGS) {
   for (let i = 1; i <= rows; i++) radii.push(from * Math.pow(to / from, i / rows));
 }
 const ROWS = radii.length - 1;
-/** Behind you only the sand at your heels, for when you shrink back. */
-const HEELS = 98;
 
 /** One wedge of a fan around the player: dense at the hands, coarse at the horizon. */
-function wedge(index: number, rows = ROWS) {
+function wedge(index: number) {
   const angle0 = -ARC / 2 + (ARC / SECTORS) * index;
-  const position = new Float32Array((COLUMNS + 1) * (rows + 1) * 3);
-  const indices = new Uint32Array(COLUMNS * rows * 6);
+  const position = new Float32Array((COLUMNS + 1) * (ROWS + 1) * 3);
+  const indices = new Uint32Array(COLUMNS * ROWS * 6);
   let v = 0;
   let n = 0;
-  for (let j = 0; j <= rows; j++) {
+  for (let j = 0; j <= ROWS; j++) {
     const r = radii[j];
     for (let i = 0; i <= COLUMNS; i++) {
       const a = angle0 + ((ARC / SECTORS) * i) / COLUMNS;
       position[v++] = Math.sin(a) * r;
       position[v++] = 0;
       position[v++] = -Math.cos(a) * r;
-      if (i < COLUMNS && j < rows) {
+      if (i < COLUMNS && j < ROWS) {
         const p = j * (COLUMNS + 1) + i;
         const q = p + COLUMNS + 1;
         indices.set([p, p + 1, q, p + 1, q + 1, q], n);
@@ -167,6 +165,8 @@ void main() {
     float broken = smoothstep(0.02, 0.5, abs(swell.x));
     raised += vec4(swell + vec3(0.0, (tongue * length(swell.yz) * 0.9 + clods * broken) * (1.0 - 0.85 * boil)), broken);
     raised.w = min(raised.w, 1.0);
+  }
+  g = mix(g, s.yz, raised.w) + raised.yz;
   // At the lip of the open mouth the sand begins to run, in threads that meet in the throat.
   float drawnIn = 0.0, runs = 0.0, thread = 0.5;
   vec2 fromMouth = vec2(9.0);
@@ -201,8 +201,6 @@ void main() {
     runs *= smoothstep(0.25, 0.6, away) * smoothstep(1.5, 5.0, length(p));
     g += beside * (n1.y * 0.34 + n2.y * 0.30 * fine) * runs;
   }
-  }
-  g = mix(g, s.yz, raised.w) + raised.yz;
   float crease = 0.0;
   vec3 onWall = vec3(0.0);
   float relief = 0.0;
@@ -342,16 +340,16 @@ void main() {
     float red = smoothstep(0.42, 0.80, dot(N0, redDir));
     float where = 1.0 - smoothstep(accentAt.z * 0.55, accentAt.z, distance(p, accentAt.xy));
     c += vec3(0.42, 0.030, 0.036) * red * where * accent * smoothstep(-18.0, 55.0, y) * 0.62;
+  }
+
   // Fresh sand is paler. Deeper in the mouth there is no light.
   c *= 1.0 + runs * (0.12 + 1.5 * (thread - 0.5));
   c *= mix(1.0, exp(1.7 * min(fromMouth.x, 0.0)), drawnIn);
-  }
-
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
 }`;
 
 export function Terrain({ bake }: { bake: Bake }) {
-  const wedges = useMemo(() => Array.from({ length: Math.ceil((2 * Math.PI * SECTORS) / ARC) }, (_, i) => wedge(i, i < SECTORS ? ROWS : HEELS)), []);
+  const wedges = useMemo(() => Array.from({ length: SECTORS }, (_, i) => wedge(i)), []);
   const material = useMemo(() => {
     const [x, z, , r] = config.terrain.stars[0];
     surface.value = bake.surface;
@@ -373,11 +371,11 @@ export function Terrain({ bake }: { bake: Bake }) {
     material.uniforms.pixelAngle.value = (2 * Math.tan(fov / 2)) / gl.domElement.height;
   });
   return (
-    <>
+    <group name="terrain">
       {wedges.map((g, i) => (
         <mesh key={i} geometry={g} material={material} />
       ))}
-    </>
+    </group>
   );
 }
 
