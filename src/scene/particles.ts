@@ -117,7 +117,7 @@ void main() {
     vec3 q = (at - mouth.xyz) / mouth.w;
     float depth = dot(q, mouthDir);
     q -= depth * mouthDir;
-    vAlpha *= mix(1.0, smoothstep(-0.25, 0.25, depth), 1.0 - smoothstep(0.6, 0.85, length(q)));
+    vAlpha *= mix(1.0, smoothstep(-0.55, 0.05, depth), 1.0 - smoothstep(0.6, 0.85, length(q)));
   }
   view.z = min(view.z + raised * size * 1.4, -0.5);
   vec4 nearer = projectionMatrix * view;

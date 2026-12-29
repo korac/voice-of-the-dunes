@@ -28,6 +28,8 @@ export const ridge = {
   /** The open mouth: where, how wide, which way. No sand is drawn inside it. */
   mouth: { value: new THREE.Vector4() },
   mouthDir: { value: new THREE.Vector3(0, 0, 1) },
+  /** 0 to 1: how hard the mouth draws in the sand before it. */
+  gulp: { value: 0 },
 };
 
 /** Bigger creatures push up more sand. */
@@ -51,7 +53,7 @@ let shown: unknown = null;
 export function updateRidge() {
   const c = round.phase === "approach" || round.phase === "strike" || round.phase === "result" ? round.creature : null;
   const t = strikeTime();
-  if (t === null) ridge.mouth.value.w = 0;
+  if (t === null) ridge.mouth.value.w = ridge.gulp.value = 0;
   ground.boil.value = c?.ending === "below" && t !== null ? THREE.MathUtils.smoothstep(t, -3, 2) : 0;
   if (!c) return void ridge.worm.value.set(0, 0, 0, 0);
   if (shown !== c.path) {
@@ -98,7 +100,7 @@ uniform vec3 path[${PATH_POINTS}];
 uniform vec3 stretches[${STRETCHES}];
 uniform vec4 worm, box, mouth;
 uniform vec3 mouthDir;
-uniform float bare, left;
+uniform float bare, left, gulp;
 bool nearPath(vec2 p) {
   // Looking up the path is dear, so not for the player's own patch, which stays flat.
   return worm.w > 0.0 && dot(p, p) > (worm.z > 2.0 ? 784.0 : 16.0) && p.x > box.x && p.y > box.y && p.x < box.z && p.y < box.w;
@@ -180,14 +182,31 @@ float hillHeight(vec2 p) {
   vec4 at = onPath(p);
   return ridgeProfile(at.x, at.y) * spared(p);
 }
-/** Lowers sand that would otherwise stand inside the mouth. */
-float outOfMouth(vec3 p) {
+/** Where this is, seen from the mouth, in sizes of the mouth: ahead of it, and to its side. */
+vec2 beforeMouth(vec2 p) {
+  vec2 q = (p - mouth.xz) / mouth.w;
+  vec2 f = normalize(mouthDir.xz);
+  return vec2(dot(q, f), dot(q, vec2(-f.y, f.x)));
+}
+/**
+ * The ground runs on into the mouth: level up to the lip, then as a slope over the lower teeth,
+ * until it falls down the throat. Takes a point of the ground and returns its new height.
+ */
+float intoMouth(vec3 p) {
   if (mouth.w <= 0.0) return p.y;
-  vec3 q = p - mouth.xyz;
-  float a = dot(q, mouthDir);
-  q -= a * mouthDir;
-  float inside = smoothstep(0.0, -0.3, a / mouth.w) * step(-2.5 * mouth.w, a) * (1.0 - smoothstep(0.55, 0.85, dot(q, q) / (mouth.w * mouth.w)));
-  return mix(p.y, min(p.y, mouth.y + a * mouthDir.y - 1.3 * mouth.w), inside);
+  vec2 at = beforeMouth(p.xz);
+  if (at.x > 0.4 || at.x < -2.5 || abs(at.y) > 1.0) return p.y;
+  float slope = 0.10 + 0.42 * smoothstep(0.05, -0.62, at.x) + 1.5 * smoothstep(-0.5, -0.85, at.x);
+  float bed = mouth.y - mouth.w * slope;
+  float soft = 0.12 * mouth.w;
+  float k = max(soft - abs(p.y - bed), 0.0) / soft;
+  float inside = smoothstep(0.35, -0.1, at.x) * (1.0 - smoothstep(0.74, 0.95, abs(at.y))) * smoothstep(-2.5, -2.2, at.x);
+  return mix(p.y, min(p.y, bed) - k * k * soft * 0.25, inside);
+}
+/** How far this is above the lower teeth, in sizes of the mouth. */
+float overTeeth(vec2 at, float y) {
+  float reach = mix(0.78, 0.30, pow(clamp(-at.x / 0.62, 0.0, 1.0), 0.62));
+  return (y - mouth.y) / mouth.w + sqrt(max(reach * reach - at.y * at.y, 0.0));
 }
 /** For the hill of a giant: how deep in a cleft, how pale with running sand, and how much of either there is. */
 vec3 torn = vec3(0.0);

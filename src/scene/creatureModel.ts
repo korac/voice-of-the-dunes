@@ -54,14 +54,18 @@ Frame frameAt(float d) {
 }
 `;
 
-const formGLSL = /* glsl */ `
-uniform float gullet;
+/** Needs `noiseGLSL` before it. */
+export const unevenGLSL = /* glsl */ `
 /** The mouth is no perfect circle: broad corners, and a chipped edge. */
 float uneven(float a, float d) {
   vec2 c = vec2(cos(a), sin(a));
   return 1.0 + (0.15 * (noise(c * 1.5 + 4.0) - 0.5) + 0.075 * (noise(c * 5.0 + 9.0) - 0.5) + 0.03 * (noise(c * 17.0) - 0.5)) * (1.0 - smoothstep(0.3, 5.0, d));
 }
-/** Shut, it draws together like a purse. */
+`;
+
+const formGLSL = /* glsl */ `
+uniform float gullet;
+${unevenGLSL}/** Shut, it draws together like a purse. */
 float drawn(float d) { return mix(mix(0.42, 1.0, open), 1.0, smoothstep(0.0, 2.8, d)); }
 
 /** Hide like weathered rock: layers lying over each other, split by cracks. */
@@ -83,11 +87,11 @@ float outside(float a, float d) {
 vec2 inside(float a, float w) {
   float lip = clamp(w / 0.25, 0.0, 1.0), cone = clamp((w - 0.25) / 0.5, 0.0, 1.0), throat = clamp((w - 0.75) / 0.25, 0.0, 1.0);
   float hole = 0.27 * mix(0.10, 1.0, open);
-  float r = mix(0.90, 0.70, lip);
+  float r = mix(0.90, 0.755, lip);
   // The last ring closes the throat.
   r = (mix(r, hole, cone) - 0.04 * throat) * step(w, 0.999);
   float rough = noise(vec2(a * 5.0, w * 14.0)) + 0.6 * noise(vec2(a * 15.0, w * 30.0)) - 0.8;
-  float depth = 0.09 * lip * lip - 0.07 * rough * sin(3.14159 * lip) + 0.60 * pow(cone, 1.35) + gullet * throat;
+  float depth = 0.09 * lip * lip - 0.07 * rough * sin(3.14159 * lip) + 0.85 * pow(cone, 1.35) + gullet * throat;
   return vec2(r * uneven(a, 0.0) * drawn(0.0), depth);
 }
 /** Angle 0 is underneath, where the sand hides the seam. */
@@ -145,15 +149,15 @@ void main() {
   h += 1.6 * s;
   float top = normalize(vNormal).y;
   vec3 T = normalize(vAround), B = normalize(vAlong);
-  vec3 N = normalize(normalize(vNormal) - (T * ha + B * hd) / e * (within ? 0.10 : 0.055));
+  vec3 N = normalize(normalize(vNormal) - (T * ha + B * hd) / e * (within ? 0.14 : 0.055));
   float cone = within ? clamp((d - 0.25) / 0.5, 0.0, 1.0) : 0.0;
   // Old hide the colour of rock, pale where it is worn.
   vec3 hide = mix(vec3(0.045, 0.034, 0.028), vec3(0.225, 0.178, 0.142), smoothstep(0.12, 1.0, h));
   float shut = 1.0;
   if (within) {
     // The lip turns to raw brown flesh, and then to nothing.
-    hide = mix(hide, vec3(0.115, 0.066, 0.045) * (0.3 + 1.3 * h), smoothstep(0.02, 0.22, d));
-    shut = exp(-cone * 3.4) * (1.0 - smoothstep(0.74, 0.82, d));
+    hide = mix(hide, vec3(0.115, 0.066, 0.045) * (0.08 + 1.4 * h), smoothstep(0.02, 0.22, d));
+    shut = mix(1.0, 0.36, smoothstep(0.05, 0.27, d)) * exp(-cone * 3.4) * (1.0 - smoothstep(0.74, 0.82, d));
   }
   // Sand lies on top of it and streams down its sides.
   float lying = smoothstep(0.25, 0.95, top + 0.35 * (h - 0.5)) * (0.30 + 0.60 * sandy);
@@ -170,30 +174,51 @@ const hornVertex = /* glsl */ `
 uniform float coarse;
 in vec4 root; // angle, layer, where the tip ends, a random number
 out vec3 vWorld, vNormal, vFacing;
-out vec2 vBlade; // along the blade, random
+out float vRidge; // 1 along its middle, 0 at its edges
+out vec4 vBlade; // along the blade, random, how far back it stands, its tuft
 ${solidGLSL}${bendGLSL}${formGLSL}
 void main() {
   float v = position.y;
   // They stir, in slow waves around the mouth.
   float sway = sin(time * 1.7 + root.x * 3.0 + root.w * 2.0);
-  float a = root.x + (0.10 * (root.w - 0.5) + 0.018 * sway) * v * v;
-  float tip = mix(0.25, 0.47, root.z) * mix(0.10, 1.0, open);
-  float r = mix(0.725 - 0.035 * root.y, tip, v) * uneven(root.x, 0.0) * drawn(0.0);
-  float depth = 0.05 + 0.40 * pow(v, 1.3) - 0.07 * sin(3.14159 * v) + 0.12 * root.y * v + 0.02 * sway * v;
+  // They gather in tufts, with dark gaps between them.
+  vec2 round_ = vec2(cos(root.x), sin(root.x));
+  float tuft = noise(round_ * 13.0 + 3.0);
+  float lean = noise(round_ * 9.0 + 20.0) - 0.5;
+  // Each has a bend of its own, like long grass.
+  float own = fract(root.w * 37.7), other = fract(root.w * 91.3);
+  float a = root.x + (0.26 * (root.w - 0.5) + 0.36 * lean + 0.022 * sway) * v * v + 0.04 * (own - 0.5) * sin(3.14159 * v);
+  float tip = mix(0.22, 0.54, root.z) * mix(0.10, 1.0, open);
+  // They stand in rows, one behind the other down the funnel. Each one arches out of the flesh,
+  // over those further in, and bends down the throat. The short ones reach less deep.
+  float gum = 0.79 - 0.16 * root.y;
+  float from = 0.05 + 0.85 * pow(clamp((0.755 - gum) / 0.485, 0.0, 1.0), 1.35);
+  float reach = max(mix(0.62, 0.26, root.z) + 0.12 * root.y - from + 0.05, 0.16);
+  float arch = 0.09 * mix(0.75, 1.35, other);
+  float wide = uneven(root.x, 0.0) * drawn(0.0);
+  float r = mix(gum, tip, 1.0 - pow(1.0 - v, 1.35)) * wide;
+  float buried = pow(1.0 - v, 7.0);
+  float depth = from + 0.08 * buried + reach * v * v - arch * sin(3.14159 * v) + 0.02 * sway * v;
   Frame f = frameAt(depth);
   vec3 dir = outwards(f, a), around = f.side * cos(a) + f.up * sin(a);
-  vec3 n = around * cos(position.x) + f.along * sin(position.x);
-  float thick = mix(0.0105, 0.0022, pow(v, 0.8)) * mix(0.75, 1.25, root.w) * coarse;
+  // Its upper side turns with the bend: towards you on the arch, towards the middle of the throat at the tip.
+  float inwards = 1.35 * (gum - tip) * pow(1.0 - v, 0.35) * wide;
+  float down = 2.0 * reach * v - 3.14159 * arch * cos(3.14159 * v);
+  vec3 upper = normalize(f.along * (inwards + 0.001) - dir * down);
+  vec3 n = around * cos(position.x) + upper * sin(position.x);
+  float thick = mix(0.0070, 0.0016, v) * mix(0.75, 1.3, own) * coarse;
   vWorld = f.at + (dir * r + n * thick) * radius;
   vNormal = n;
   vFacing = f.along;
-  vBlade = vec2(v, root.w);
+  vRidge = sin(position.x);
+  vBlade = vec4(v, root.w, root.y, tuft);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
 const hornFragment = /* glsl */ `
 in vec3 vWorld, vNormal, vFacing;
-in vec2 vBlade;
+in float vRidge;
+in vec4 vBlade;
 uniform float lamp;
 out vec4 outColor;
 ${solidGLSL}
@@ -202,7 +227,12 @@ void main() {
   float v = vBlade.x;
   vec3 horn = mix(vec3(0.17, 0.125, 0.092), vec3(0.50, 0.42, 0.33), smoothstep(0.05, 0.55, v)) * mix(0.35, 1.25, vBlade.y);
   // Each one stands in the shade of its neighbours, more so further in.
-  float shade0 = mix(0.55, 1.0, smoothstep(0.0, 0.25, v)) * mix(1.0, 0.42, smoothstep(0.35, 1.0, v));
+  float shade0 = mix(0.31, 1.0, smoothstep(0.0, 0.37, v)) * mix(1.0, 0.34, smoothstep(0.5, 1.0, v));
+  // The front ones catch the light, those behind them hardly any.
+  shade0 *= mix(1.9, 0.55, smoothstep(0.1, 0.9, vBlade.z)) * mix(0.52, 1.3, smoothstep(0.25, 0.7, vBlade.w));
+  shade0 *= mix(0.34, 1.15, smoothstep(0.05, 0.75, abs(vRidge)));
+  // Deeper shade all over, but for the brightest. Most of all in the cold light of the moon.
+  shade0 = 2.0 * pow(shade0 / 2.0, mix(1.34, 1.58, dayPhase)) * mix(1.0, 0.85, dayPhase);
   vec3 c = shade(horn, N, vWorld, 0.6, 0.8 * smoothstep(0.0, 0.4, dot(vFacing, keyDir)));
   c += horn * (bounce * 3.6 + fill * mix(1.3, 2.6, dayPhase)) * (0.10 + 1.25 * pow(max(dot(N, normalize(cameraPosition - vWorld)), 0.0), 2.5));
   outColor = vec4(applyHaze(c * shade0 * lamp, vWorld, cameraPosition), 1.0);
@@ -235,11 +265,11 @@ function bodyGeometry() {
 }
 
 function bristleGeometry() {
-  const COUNT = 1500;
+  const COUNT = 820;
   const root = new Float32Array(COUNT * 4);
-  for (let i = 0; i < COUNT; i++) root.set([((i + Math.random()) / COUNT) * TAU, Math.random(), Math.random() ** 1.5, Math.random()], i * 4);
+  for (let i = 0; i < COUNT; i++) root.set([((i + Math.random()) / COUNT) * TAU, Math.random(), Math.random() ** 1.2, Math.random()], i * 4);
   const g = new THREE.InstancedBufferGeometry();
-  const [U, V] = [4, 10];
+  const [U, V] = [5, 22];
   const position: number[] = [];
   const index: number[] = [];
   for (let j = 0; j <= V; j++)
@@ -260,6 +290,7 @@ function bristleGeometry() {
 
 export function createCreature() {
   const group = new THREE.Group();
+  group.name = "creature";
   const add = (geometry: THREE.BufferGeometry, vertexShader: string, fragmentShader: string) => {
     const mesh = new THREE.Mesh(geometry, shader({ vertexShader, fragmentShader, uniforms: creature, side: THREE.DoubleSide }));
     mesh.frustumCulled = false;

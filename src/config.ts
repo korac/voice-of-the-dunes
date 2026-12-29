@@ -100,8 +100,8 @@ export const config = {
     gape: [0.6, 1],
     /** From here up it takes the player as well. */
     large: 200,
-    /** Once in a long while one of the ancients: thousands of metres, its mouth a fifteenth of that across. The sand drowns the player, and it opens below. */
-    giant: { length: [1000, 3000], skew: 1.5, girth: 1 / 30, odds: [0.03, 0.08] },
+    /** Once in a long while one of the ancients: thousands of metres, and a twelfth of that across. The sand drowns the player, and it opens below. */
+    giant: { length: [1000, 3000], skew: 1.5, girth: 1 / 25, odds: [0.03, 0.08] },
   },
 
   approach: {

@@ -32,6 +32,7 @@ function heave(t: number) {
   hill.set(x, z, R * 1.2, R * 0.1 * strike.out(t) * ramp(Math.hypot(x, z), 1.2 * R, 3.2 * R));
   ridge.mouth.value.set(creatureHead.x, creatureHead.y, creatureHead.z, R);
   ridge.mouthDir.value.copy(creatureFacing);
+  ridge.gulp.value = ramp(strike.open(t), 0.2, 0.6) * strike.out(t);
 }
 
 /** Breaks the surface on its way in; before that it is only sand. */

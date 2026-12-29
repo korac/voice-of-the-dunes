@@ -6,7 +6,7 @@ import { height } from "../terrain/height";
 import { creatureFacing, creatureHead } from "./creatureModel";
 import { clearGround, ground, mark, swellAt } from "./ground";
 import { grains, puffs, trails, type Speck } from "./particles";
-import { hillAt, ridgeReach, ridgeSize } from "./ridge";
+import { hillAt, ridge, ridgeReach, ridgeSize } from "./ridge";
 
 const S = config.strike;
 const between = (a: number, b: number) => a + (b - a) * Math.random();
@@ -272,6 +272,8 @@ const stream = rate();
 const linger = rate();
 const cloud = rate();
 const bow = rate();
+const gulp = rate();
+const breath = rate();
 const roll = rate();
 
 /** While it is out: the bank of sand it ploughs up, what pours off its lip, and the cloud it drags along. */
@@ -408,6 +410,37 @@ function followStrike(t: number, dt: number) {
       s.life = between(0.8, 1.8);
       s.size = R * between(0.16, 0.42);
       s.strength = between(0.5, 0.95) * near;
+    });
+    // What lies before the mouth is drawn in: it lifts off the ground and flies down the throat.
+    const drawn = force * ridge.gulp.value;
+    const swallow = (s: Speck, seconds: number) => {
+      const ahead = R * between(-0.3, 0.6);
+      const across = R * between(-0.75, 0.75);
+      s.x = hx + fx * ahead + fz * across;
+      s.z = hz + fz * ahead - fx * across;
+      s.y = Math.min(height(s.x, s.z), hy - 0.1 * R) + between(0, 0.05) * R;
+      s.floor = s.y - 2 * R;
+      // The throat comes to meet it.
+      const [tx, ty, tz] = [hx + fx * (speed * seconds - 0.5 * R), hy - 0.15 * R, hz + fz * (speed * seconds - 0.5 * R)];
+      s.vx = (tx - s.x) / seconds;
+      s.vz = (tz - s.z) / seconds;
+      s.vy = (ty - s.y) / seconds;
+    };
+    grains.emit(gulp(3000 * drawn, dt), (s) => {
+      const seconds = between(0.5, 1);
+      swallow(s, seconds);
+      s.vy += 4.9 * seconds;
+      s.weight = 1;
+      s.life = seconds * 1.15;
+      s.size = between(0.015, 0.06) * Math.min(1, Math.hypot(s.x, s.z) / 20);
+      s.strength = between(0.5, 0.95);
+    });
+    puffs.emit(breath(90 * drawn, dt), (s) => {
+      swallow(s, between(0.6, 1.1));
+      s.weight = 0.3;
+      s.life = between(0.7, 1.2);
+      s.size = R * between(0.06, 0.16);
+      s.strength = between(0.3, 0.6) * Math.max(near, 0.6);
     });
     // Sand that lay on it slides over the edge of the lip.
     const shed = Math.max(0, 1 - Math.max(0, t - S.shown) / 1.6);

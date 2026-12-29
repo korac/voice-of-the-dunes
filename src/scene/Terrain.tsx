@@ -67,7 +67,7 @@ ${noiseGLSL}${polarGLSL}${ridgeGLSL}${swellGLSL}
 void main() {
   float sand = textureLod(surface, toPolar(position.xz), 0.0).r + ${groundY.toFixed(6)};
   vWorld = vec3(position.x, sand + ridgeHeight(position.xz) + swellAt(position.xz).x, position.z);
-  vWorld.y = outOfMouth(vWorld);
+  vWorld.y = intoMouth(vWorld);
   gl_Position = projectionMatrix * viewMatrix * vec4(vWorld, 1.0);
 }`;
 
@@ -167,6 +167,40 @@ void main() {
     float broken = smoothstep(0.02, 0.5, abs(swell.x));
     raised += vec4(swell + vec3(0.0, (tongue * length(swell.yz) * 0.9 + clods * broken) * (1.0 - 0.85 * boil)), broken);
     raised.w = min(raised.w, 1.0);
+  // At the lip of the open mouth the sand begins to run, in threads that meet in the throat.
+  float drawnIn = 0.0, runs = 0.0, thread = 0.5;
+  vec2 fromMouth = vec2(9.0);
+  if (mouth.w > 0.0) {
+    fromMouth = beforeMouth(p);
+    runs = gulp * smoothstep(0.7, -0.08, fromMouth.x) * smoothstep(-1.2, -0.9, fromMouth.x) * (1.0 - smoothstep(0.75, 1.05, abs(fromMouth.y)));
+  }
+  if (runs > 0.0) {
+    vec3 was = vec3(p.x, s.x + raised.x + ${groundY.toFixed(6)}, p.y);
+    float now = intoMouth(was);
+    drawnIn = smoothstep(0.0, 0.06, (was.y - now) / mouth.w);
+    vec2 lean = s.yz + raised.yz;
+    const float e = 0.05;
+    vec2 slid = vec2(intoMouth(was + vec3(e, lean.x * e, 0.0)), intoMouth(was + vec3(0.0, lean.y * e, e))) - now;
+    vec2 to = fromMouth + vec2(0.45, 0.0);
+    float away = length(to);
+    float round_ = atan(to.y, to.x);
+    // Finer than a pixel they would only flicker.
+    float px = dist * pixelAngle / (mouth.w * away);
+    float fine = 1.0 - smoothstep(0.004, 0.02, px);
+    float run = away * 2.4 + time * 2.6;
+    vec3 n1 = noiseSlope(vec2(round_ * 13.0 + 0.8 * noise(vec2(round_ * 4.0, away * 3.0)), run * 0.6));
+    vec3 n2 = noiseSlope(vec2(round_ * 41.0, run + 7.0));
+    thread = mix(n1.x, 0.5 * (n1.x + n2.x), fine);
+    // It thins out towards its edges and further in, and the teeth show through.
+    float thin = max(smoothstep(-0.12, -0.7, fromMouth.x), smoothstep(0.16, 0.0, overTeeth(fromMouth, now)));
+    if (fromMouth.x < 0.0 && thread < 0.78 * thin * smoothstep(0.0, -0.1, fromMouth.x)) discard;
+    vec2 f = normalize(mouthDir.xz);
+    vec2 beside = f * -to.y / away + vec2(-f.y, f.x) * to.x / away;
+    g = mix(g, mix(s.yz + raised.yz, clamp(slid / e, -2.2, 2.2), drawnIn), max(drawnIn, 0.85 * runs));
+    // Not where they all meet, or that would be a star. And not at the player's feet.
+    runs *= smoothstep(0.25, 0.6, away) * smoothstep(1.5, 5.0, length(p));
+    g += beside * (n1.y * 0.34 + n2.y * 0.30 * fine) * runs;
+  }
   }
   g = mix(g, s.yz, raised.w) + raised.yz;
   float crease = 0.0;
@@ -308,6 +342,9 @@ void main() {
     float red = smoothstep(0.42, 0.80, dot(N0, redDir));
     float where = 1.0 - smoothstep(accentAt.z * 0.55, accentAt.z, distance(p, accentAt.xy));
     c += vec3(0.42, 0.030, 0.036) * red * where * accent * smoothstep(-18.0, 55.0, y) * 0.62;
+  // Fresh sand is paler. Deeper in the mouth there is no light.
+  c *= 1.0 + runs * (0.12 + 1.5 * (thread - 0.5));
+  c *= mix(1.0, exp(1.7 * min(fromMouth.x, 0.0)), drawnIn);
   }
 
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), 1.0);
