@@ -46,7 +46,8 @@ export function pickCreature(resonance: number, random = Math.random): { length:
   const { length, skew, large, giant } = config.creature;
   if (random() < mix(giant.odds[0], giant.odds[1], resonance) || (import.meta.env.DEV && location.search.includes("giant")))
     return { length: Math.round(mix(giant.length[0], giant.length[1], Math.pow(random(), giant.skew))), ending: "below" };
-  const size = Math.round(mix(length[0], length[1], Math.pow(random(), mix(skew[0], skew[1], resonance))));
+  const most = import.meta.env.DEV && location.search.includes("small") ? large - 1 : length[1];
+  const size = Math.round(mix(length[0], most, Math.pow(random(), mix(skew[0], skew[1], resonance))));
   return { length: size, ending: size < large ? "missed" : "swallowed" };
 }
 
