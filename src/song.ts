@@ -5,9 +5,9 @@ export type SongName = keyof typeof config.songs;
 const names = Object.keys(config.songs) as SongName[];
 const LAST = "desert.song";
 
-/** Each song has its own page, `/?song=song-2`. All of them: `/songs.html`, on the development server. */
+/** `/?song=song-2` plays only that one. All of them: `/songs.html`, on the development server. */
 const asked = new URLSearchParams(window.location.search).get("song");
-export const picked = names.find((name) => name === asked) ?? null;
+const picked = names.find((name) => name === asked) ?? null;
 
 /** The one the worm comes to. */
 export let songName: SongName;

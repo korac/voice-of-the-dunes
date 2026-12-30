@@ -7,7 +7,6 @@ import { designName, favourite, remember } from "../share/design";
 import { fileName, saveFile } from "../share/save";
 import { useStore } from "../state";
 import { countPicture } from "../stats/rounds";
-import { SongLabel } from "./SongLabel";
 
 const Tap = phone ? "Tap" : "Click";
 /** On a narrow screen it breaks before "of the Dunes", not in the middle of it. */
@@ -173,7 +172,6 @@ export function Overlay() {
       </header>
       <p className="hint" data-shown={!!hint} aria-live="polite">{hint && hints[hint]}</p>
       <Result />
-      <SongLabel />
       {(phase === "probe" || phase === "wind") && <Ring />}
     </>
   );

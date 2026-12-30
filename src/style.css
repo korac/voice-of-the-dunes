@@ -151,10 +151,6 @@ p, h1, h2 { margin: 0; }
   text-shadow: 0 1px 14px rgb(0 0 0 / 0.75);
 }
 
-.song { position: fixed; top: 20px; left: 20px; display: flex; font-size: 18px; border-radius: 22px; background: rgb(0 0 0 / 0.22); }
-.song a { min-width: 20px; padding: 12px 12px 7px; color: #fff; text-align: center; text-decoration: none; cursor: pointer; }
-.song a:hover { text-decoration: underline; }
-
 .ring { position: fixed; top: -22px; left: -22px; pointer-events: none; }
 .ring circle { fill: none; stroke: #fff; stroke-width: 2.5; }
 .ring circle:first-child { fill: #fff; stroke: none; opacity: 0.8; }
