@@ -101,7 +101,9 @@ export function updateAudio(camera: THREE.Camera, dt: number) {
     mixer.swallow();
   }
   preparing = round.phase === "probe" || round.phase === "wind" ? preparing + dt : 0;
-  music!.idle(preparing > config.music.idle.after);
+  const { after, ahead } = config.music.idle;
+  if (preparing > after - ahead) void music!.prepareIdle();
+  music!.idle(preparing > after);
   const left = untilJaws();
   if (left !== null && left <= crescendo) music!.follow(left, crescendo);
 

@@ -23,6 +23,7 @@ export function createMusic(kit: Kit, out: AudioNode) {
   let recording: AudioBuffer | null = null;
   let wanted: string | null = null;
   let quiet: AudioBuffer | null = null;
+  let fetchingQuiet = false;
   // Without music the game is still the game.
   const drums = load(drumsUrl).catch(() => null);
   const fetchSong = async () => {
@@ -36,7 +37,7 @@ export function createMusic(kit: Kit, out: AudioNode) {
     // Another try next round.
     if (!buffer) wanted = null;
   };
-  void drums.then(fetchSong).then(() => load(quietUrl)).then((b) => (quiet = b)).catch(() => {});
+  void drums.then(fetchSong);
 
   /** Steps back under every hit of the device. */
   const under = kit.gain(1, out);
@@ -85,7 +86,15 @@ export function createMusic(kit: Kit, out: AudioNode) {
       welcoming = false;
       welcome = stop(welcome, 3);
       playing = stop(playing, 0.6);
+      if (!quiet) fetchingQuiet = false;
       void fetchSong();
+    },
+    /** Safe to call every frame. The quiet piece is the biggest of all files, so only those who may hear it load it. */
+    async prepareIdle() {
+      if (quiet || fetchingQuiet) return;
+      fetchingQuiet = true;
+      // After a failure the next round tries again, not the next frame.
+      quiet = await load(quietUrl).catch(() => null);
     },
     /** Safe to call every frame. On: the player takes their time to get the device going. */
     idle(on: boolean) {

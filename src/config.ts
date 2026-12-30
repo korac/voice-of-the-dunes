@@ -78,7 +78,7 @@ export const config = {
     /** It comes in from nothing, over this long. */
     fadeIn: 8,
     /** Without a wound device after so many seconds, something quiet plays until there is one. */
-    idle: { after: 10, gain: 0.5, fadeIn: 6, fadeOut: 3 },
+    idle: { after: 10, /** Seconds before that to load it. */ ahead: 3, gain: 0.5, fadeIn: 6, fadeOut: 3 },
   },
   /**
    * The music for the worm, by file name in assets/music. In seconds: `peak`, its strongest moment, comes
