@@ -24,6 +24,7 @@ onRound((e) => {
   if (e.type === "plant") count("device_planted", soFar());
   if (e.type !== "phase") return;
   if (e.phase === "probe") count("round_started", { round_number: ++rounds });
+  if (e.phase === "wait") count("device_wound", { round_number: rounds });
   if (e.phase === "result") {
     const { theme, music, sounds } = useStore.getState();
     count("round_finished", {
