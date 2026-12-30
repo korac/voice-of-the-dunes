@@ -14,6 +14,9 @@ export const config = {
     breathPeriod: 4.6,
   },
 
+  /** A phone turned in the hands: how far from straight ahead it can look, in degrees, and how closely the view follows. */
+  tilt: { yaw: 95, up: 30, down: 32, damping: 15 },
+
   theme: {
     transitionSeconds: 4,
     reducedMotionSeconds: 0.6,
@@ -25,6 +28,8 @@ export const config = {
     minPixelRatio: 0.75,
     /** Lower the resolution when a second passes with fewer frames than this. */
     slowFps: 50,
+    /** `dust`: share of the clouds that is drawn. */
+    phone: { dust: 0.55, slowFps: 55 },
   },
 
   /** The sand you can touch: an arc around your knees. */
@@ -45,6 +50,8 @@ export const config = {
     /** The same for a single blow, which starts from an open hand. */
     strikeRaise: 0.17,
     plantHold: 0.6,
+    /** On a phone a press lasts longer, and a finger covers what it does. */
+    plantHoldTouch: 1.1,
     /** Three pulls at the ring, with two ways back between them. */
     windSeconds: 2.78,
     /** The device pounds alone for this long. Then the music begins. */

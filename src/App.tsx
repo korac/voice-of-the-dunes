@@ -4,6 +4,7 @@ import { config } from "./config";
 import { Scene } from "./scene/Scene";
 import { Corner } from "./ui/Corner";
 import { Overlay } from "./ui/Overlay";
+import { Speed } from "./ui/Speed";
 
 const dpr = Math.min(window.devicePixelRatio, config.quality.maxPixelRatio);
 
@@ -23,6 +24,7 @@ export function App() {
       </Canvas>
       <Overlay />
       <Corner />
+      {import.meta.env.DEV && new URLSearchParams(window.location.search).has("fps") && <Speed />}
     </>
   );
 }

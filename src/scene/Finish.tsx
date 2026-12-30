@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { darkness, round } from "../game/round";
 import { takeCard } from "../share/card";
 import { env } from "./env";
+import { showWedges } from "./Terrain";
 
 /**
  * Tone curve, vignette and grain in one pass, so colours stay close to the palette. Also the
@@ -80,6 +81,7 @@ export function Finish() {
     const film = new FilmEffect();
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(new EffectPass(camera, bloom, film));
+    if (import.meta.env.DEV) Object.assign(window, { composer });
     return { composer, bloom, film };
   }, [gl, scene, camera]);
 
@@ -95,12 +97,18 @@ export function Finish() {
     film.uniforms.get("blur")!.value = BLUR * blur.current;
     const panel = blur.current > 0 && document.querySelector(".title")?.getBoundingClientRect();
     if (panel) film.uniforms.get("panel")!.value.set(panel.left / size.width, 1 - panel.bottom / size.height, panel.right / size.width, 1 - panel.top / size.height);
+    showWedges(camera as THREE.PerspectiveCamera);
     composer.render(delta);
     takeCard({
       gl, scene, camera: camera as THREE.PerspectiveCamera,
       draw(light) {
         film.uniforms.get("dark")!.value = light ? 1 - light : darkness();
+        showWedges(camera as THREE.PerspectiveCamera);
         composer.render(0);
+      },
+      resize(to) {
+        gl.setPixelRatio(to ? 1 : viewport.dpr);
+        composer.setSize(to?.width ?? size.width, to?.height ?? size.height, false);
       },
     });
   }, 1);

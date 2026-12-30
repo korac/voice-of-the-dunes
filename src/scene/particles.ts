@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import { config } from "../config";
+import { phone } from "../device";
 import { groundY, polarGLSL } from "../terrain/bake";
 import { noiseGLSL } from "../terrain/height";
 import { env, hazeGLSL, skyGLSL, windGLSL } from "./env";
@@ -183,6 +185,9 @@ void main() {
   outColor = vec4(applyHaze(c, vWorld, cameraPosition), a);
 }`;
 
+/** Clouds overlap many times over, which is what a phone is slowest at. There they are fewer and thicker. */
+const DUST = phone ? config.quality.phone.dust : 1;
+
 function pool(count: number, soft: boolean, lasting = false) {
   const define = lasting ? "#define LASTING\n" : "";
   const attributes = { start: 0, velocity: 1, info: 2 };
@@ -221,7 +226,10 @@ function pool(count: number, soft: boolean, lasting = false) {
     /** Throws `n` specks; `set` fills in each one. The oldest are reused first. */
     emit(n: number, set: (s: Speck, i: number) => void) {
       const first = next;
+      let made = 0;
       for (let i = 0; i < n; i++) {
+        if (soft && DUST < 1 && Math.random() > DUST) continue;
+        made++;
         speck.delay = 0;
         set(speck, i);
         const s = speck;
@@ -230,12 +238,13 @@ function pool(count: number, soft: boolean, lasting = false) {
         newest = Math.max(newest, birth + s.life);
         data[0].set([s.x, s.y, s.z, s.floor], o);
         data[1].set([s.vx, s.vy, s.vz, s.weight], o);
-        data[2].set([birth, s.life, s.size, s.strength], o);
+        data[2].set([birth, s.life, s.size, soft ? 1 - (1 - Math.min(s.strength, 1)) ** (1 / DUST) : s.strength], o);
         next = (next + 1) % count;
       }
+      if (!made) return;
       for (const b of buffers) {
-        b.addUpdateRange(first * 4, Math.min(n, count - first) * 4);
-        if (first + n > count) b.addUpdateRange(0, next * 4);
+        b.addUpdateRange(first * 4, Math.min(made, count - first) * 4);
+        if (first + made > count) b.addUpdateRange(0, next * 4);
         b.needsUpdate = true;
       }
     },

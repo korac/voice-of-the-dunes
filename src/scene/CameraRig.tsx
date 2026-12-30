@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { config } from "../config";
 import { listen, pointer, updateControls } from "../game/controls";
 import { debug, drowned, nearness, round, strikeTime } from "../game/round";
+import { tilt } from "../game/tilt";
 import { reducedMotion } from "../state";
 import { groundY } from "../terrain/bake";
 import { height, noise } from "../terrain/height";
@@ -40,7 +41,7 @@ function recoil() {
 }
 
 /** What nobody could look away from, how strongly it pulls the eyes there, and how firmly it is kept in view, 0 to 1. */
-function gaze(eye: THREE.Vector3) {
+function gaze(eye: THREE.Vector3, narrow: boolean) {
   const c = round.creature;
   const t = strikeTime();
   if (t === null || !c || !round.device) return null;
@@ -66,7 +67,8 @@ function gaze(eye: THREE.Vector3) {
       // As the mouth gets to the device, that is what one stares at. Then after the head again.
       const { x, z } = round.device;
       const stare = ramp(t, strike.close - 1.1, strike.close - 0.45) * (1 - ramp(t, strike.close + 0.25, strike.close + 1));
-      target.lerp(taken.set(x, height(x, z) + 0.45, z), stare);
+      // Where only one of them fits, look in between.
+      target.lerp(taken.set(x, height(x, z) + 0.45, z), stare * (narrow ? 0.55 : 1));
     }
     target.sub(eye);
   }
@@ -86,9 +88,11 @@ export function CameraRig() {
   useFrame(({ clock }, delta) => {
     const l = look.current;
     const dt = Math.min(delta, 0.1);
-    let yaw = -ease(pointer.x) * C.lookYaw;
-    let pitch = -ease(pointer.y) * C.lookPitch;
-    const g = gaze(camera.position);
+    const turned = tilt();
+    let yaw = turned?.yaw ?? -ease(pointer.x) * C.lookYaw;
+    let pitch = turned?.pitch ?? -ease(pointer.y) * C.lookPitch;
+    const damping = turned ? config.tilt.damping : C.lookDamping;
+    const g = gaze(camera.position, canvas.clientHeight > canvas.clientWidth);
     const t = strikeTime();
     if (g) {
       // There is no desert behind the player.
@@ -97,7 +101,7 @@ export function CameraRig() {
       yaw = lerp(yaw, to, Math.max(g.pull, g.turn * (1 - IN_VIEW / Math.max(Math.abs(to - yaw), IN_VIEW))));
       pitch = lerp(pitch, radToDeg(g.pitch) - C.restPitch, g.pull);
     }
-    const follow = g ? lerp(C.lookDamping, 6.5, g.pull) : C.lookDamping;
+    const follow = g ? lerp(damping, 6.5, g.pull) : damping;
     l.yaw = damp(l.yaw, yaw, follow, dt);
     l.pitch = damp(l.pitch, pitch, follow, dt);
     leanTarget(l.to);

@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { loadAudio } from "../audio";
+import { phone } from "../device";
 import { pointer, start } from "../game/controls";
-import { saveClip, saveFile } from "../game/clip";
 import { names, resultLine } from "../names";
 import { designName, favourite, remember } from "../share/design";
+import { fileName, saveFile } from "../share/save";
 import { useStore } from "../state";
 import { SongLabel } from "./SongLabel";
 
-/** The ring at the pointer: small on touchable sand, filling while the button is held. */
+const Tap = phone ? "Tap" : "Click";
+
+/** The ring at the pointer: small on touchable sand, filling while the button is held. Around a finger it is wider, and gone with it. */
 function Ring() {
   const ring = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let frame = 0;
     const draw = () => {
       const s = ring.current!.style;
-      s.transform = `translate(${((pointer.x + 1) / 2) * window.innerWidth}px, ${((pointer.y + 1) / 2) * window.innerHeight}px)`;
+      s.transform = `translate(${((pointer.x + 1) / 2) * window.innerWidth}px, ${((pointer.y + 1) / 2) * window.innerHeight}px)${phone ? " scale(2.4)" : ""}`;
+      if (phone) s.opacity = pointer.down ? "1" : "0";
       s.setProperty("--progress", String(pointer.progress));
       frame = requestAnimationFrame(draw);
     };
@@ -32,7 +36,7 @@ function Ring() {
 }
 
 const hints = {
-  strike: "Click the sand to knock on it",
+  strike: `${Tap} the sand to knock on it`,
   listen: "Listen for where it sounds hollow",
   plant: `Hold on the deepest spot to plant the ${names.device}`,
   wind: `Hold the ${names.device} to wind it`,
@@ -66,7 +70,6 @@ const shareLink = (line: string) =>
 function Result() {
   const shown = useStore((s) => s.phase === "result");
   const result = useStore((s) => s.result);
-  const clip = useStore((s) => s.clip);
   const cards = useStore((s) => s.cards);
   const [design, setDesign] = useState(favourite);
   const card = cards.find((c) => c.design === design) ?? cards[0];
@@ -75,6 +78,13 @@ function Result() {
   const line = result ? resultLine(result.length, result.ending === "missed") : "";
   /** A page cannot attach a picture to a post. It can leave it in the clipboard. */
   const share = async (e: React.MouseEvent) => {
+    // Phones can: they hand it to whichever app is chosen.
+    const files = card && [new File([card.blob], fileName(line), { type: card.blob.type })];
+    if (phone && files && navigator.canShare?.({ files })) {
+      e.preventDefault();
+      // Turning it down is no error.
+      return void navigator.share({ files, text: line, url: window.location.origin + window.location.pathname }).catch(() => {});
+    }
     if (!card || !("ClipboardItem" in window)) return;
     e.preventDefault();
     try {
@@ -88,22 +98,21 @@ function Result() {
   return (
     <section className="result" data-shown={shown} data-ending={result?.ending} data-card={!!card}>
       <h2>{line}</h2>
-      {card && <img src={card.url} alt="" width="1600" height="900" />}
+      {card && <img src={card.url} alt="" width={card.width} height={card.height} />}
       {card && (
         <div className="cards" role="group" aria-label="Pictures" inert={!shown}>
           {cards.map((c) => (
             <button key={c.design} type="button" aria-label={designName(c.design, result?.ending)} title={designName(c.design, result?.ending)} aria-pressed={c === card} onClick={() => { setDesign(c.design); remember(c.design); }}>
-              <img src={c.url} alt="" width="1600" height="900" />
+              <img src={c.url} alt="" width={c.width} height={c.height} />
             </button>
           ))}
         </div>
       )}
       <div className="actions" inert={!shown}>
-        <a href={shareLink(line)} target="_blank" rel="noopener" onClick={share}>Share on X</a>
+        <a href={shareLink(line)} target="_blank" rel="noopener" onClick={share}>{phone && "canShare" in navigator ? "Share" : "Share on X"}</a>
         {card && <button type="button" onClick={() => saveFile(card.blob, line)}>Save image</button>}
-        {clip && <button type="button" onClick={() => saveClip(clip, line)}>Save clip</button>}
       </div>
-      <p aria-live="polite">{copied ? "Image copied. Paste it into your post." : "Click to try again"}</p>
+      <p aria-live="polite">{copied ? "Image copied. Paste it into your post." : `${Tap} to try again`}</p>
     </section>
   );
 }
@@ -147,7 +156,7 @@ export function Overlay() {
       <header className="title" data-shown={phase === "title"}>
         <h1>{names.title}</h1>
         <p className="headphones">Headphones recommended<Headphones /></p>
-        <p className="begin">{entered ? "Click to begin" : "Click to enter"}</p>
+        <p className="begin">{entered ? `${Tap} to begin` : `${Tap} to enter`}</p>
       </header>
       <p className="hint" data-shown={!!hint} aria-live="polite">{hint && hints[hint]}</p>
       <Result />

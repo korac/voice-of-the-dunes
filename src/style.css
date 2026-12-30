@@ -16,6 +16,8 @@ html, body, #root {
   line-height: 1.4;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
 }
 body[data-phase="title"], body[data-phase="result"] { cursor: pointer; }
 body[data-phase="probe"], body[data-phase="wind"] { cursor: none; }
@@ -24,8 +26,8 @@ p, h1, h2 { margin: 0; }
 
 .corner {
   position: fixed;
-  top: 20px;
-  right: 20px;
+  top: max(20px, env(safe-area-inset-top));
+  right: max(20px, env(safe-area-inset-right));
   display: flex;
   gap: 8px;
   transition: opacity 0.6s;
@@ -102,9 +104,9 @@ p, h1, h2 { margin: 0; }
 .result[data-card="true"] h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .result p { font-size: 20px; letter-spacing: 0.04em; opacity: 0.75; text-shadow: 0 0 16px rgb(0 0 0 / 0.7); }
 
-.phone { height: 100%; }
-.phone video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.phone > div {
+.unsupported { height: 100%; }
+.unsupported video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.unsupported > div {
   position: fixed;
   inset: auto 0 0;
   padding: 120px 24px max(40px, env(safe-area-inset-bottom));
@@ -115,11 +117,11 @@ p, h1, h2 { margin: 0; }
   text-align: center;
   background: linear-gradient(transparent, rgb(8 5 3 / 0.82) 55%);
 }
-.phone h1 { font-size: 34px; font-weight: 420; letter-spacing: 0.06em; text-indent: 0.06em; text-transform: capitalize; line-height: 1.3; text-wrap: balance; }
-.phone p { max-width: 21em; font-size: 19px; line-height: 1.4; text-wrap: balance; }
+.unsupported h1 { font-size: 34px; font-weight: 420; letter-spacing: 0.06em; text-indent: 0.06em; text-transform: capitalize; line-height: 1.3; text-wrap: balance; }
+.unsupported p { max-width: 21em; font-size: 19px; line-height: 1.4; text-wrap: balance; }
 
 .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
-.actions a, .actions button, .phone button {
+.actions a, .actions button, .unsupported button {
   min-height: 48px;
   box-sizing: border-box;
   padding: 13px 26px 9px; /* the letters sit high in their line */
@@ -161,6 +163,45 @@ p, h1, h2 { margin: 0; }
   transform: rotate(-90deg);
   transform-origin: center;
   opacity: 0.9;
+}
+
+/* Phones and tablets. */
+@media (hover: none) and (pointer: coarse) {
+  .corner button { width: 48px; height: 48px; padding: 0; justify-content: center; border-radius: 24px; }
+  .ring { opacity: 0; transition: opacity 0.15s; }
+  .hint { padding: 0 24px; bottom: max(7vh, env(safe-area-inset-bottom)); font-size: 21px; text-wrap: balance; }
+  /* Holding a finger on the picture offers to save it. */
+  .result[data-shown="true"] > img { pointer-events: auto; -webkit-touch-callout: default; }
+}
+
+/* Upright. */
+@media (max-aspect-ratio: 1/1) {
+  .title { inset: 24vh 0 20vh; inset: 24dvh 0 20dvh; padding: 0 20px 3.5vh; }
+  .title h1 { font-size: min(13.2vw, 8.4vh); letter-spacing: 0.04em; text-indent: 0.04em; line-height: 1.16; white-space: normal; text-wrap: balance; }
+  .title p { font-size: clamp(19px, 5.4vw, 32px); }
+  .headphones { gap: 12px; white-space: nowrap; }
+  .headphones svg { height: 1.3em; margin-top: -5px; }
+  .result { padding: 0 16px; }
+  .result[data-card="true"] { gap: 2.2vh; }
+  .result > img { width: min(88vw, 43vh); width: min(88vw, 43dvh); }
+  .cards button { width: min(17vw, 8.4vh); }
+  .actions { gap: 8px; }
+  .actions a, .actions button { padding-inline: clamp(14px, 4.4vw, 26px); font-size: clamp(16px, 4.4vw, 21px); }
+}
+
+/* A phone on its side: the picture on the left, the rest beside it. */
+@media (max-height: 520px) and (min-aspect-ratio: 1/1) {
+  .title { inset: 22vh 0 10vh; }
+  .title p { font-size: 20px; }
+  .headphones svg { height: 26px; margin-top: -5px; }
+  .hint { bottom: 5vh; }
+  .result[data-card="true"] { display: grid; grid-template: 1fr auto auto auto 1fr / auto minmax(0, 250px); place-content: stretch center; align-items: center; gap: 14px 24px; padding: 0 max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left)); }
+  .result > img { grid-row: 1 / -1; width: auto; max-width: 58vw; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); }
+  .result .cards { grid-area: 2 / 2; justify-content: center; }
+  .cards button { width: 72px; }
+  .result .actions { grid-area: 3 / 2; gap: 8px; }
+  .actions a, .actions button { min-height: 44px; padding: 11px 16px 7px; font-size: 16px; }
+  .result p { grid-area: 4 / 2; font-size: 17px; }
 }
 
 @keyframes slide-in { from { transform: translateX(-56px); clip-path: inset(-20px -20px -20px 43px); } }

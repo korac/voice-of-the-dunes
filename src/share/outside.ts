@@ -33,7 +33,7 @@ export const cloth = (loose: number) =>
  * Looks at the round from outside, for one frame: without the hands, with the creature and `extra`
  * standing where `arrange` puts them. Then everything goes back to where it was.
  */
-export function fromOutside({ scene, camera }: View, extra: THREE.Object3D, arrange: () => void, draw: () => void) {
+export function fromOutside({ gl, scene, camera }: View, extra: THREE.Object3D, arrange: () => void, draw: () => void) {
   const hidden: THREE.Object3D[] = [];
   let sky: THREE.Object3D | undefined;
   let body: THREE.Object3D | undefined;
@@ -45,7 +45,7 @@ export function fromOutside({ scene, camera }: View, extra: THREE.Object3D, arra
   const airborne = [grains, trails].map((p) => p.object);
   const flying = airborne.map((o) => o.visible);
   const before = {
-    position: camera.position.clone(), rotation: camera.quaternion.clone(), fov: camera.fov,
+    position: camera.position.clone(), rotation: camera.quaternion.clone(), fov: camera.fov, aspect: camera.aspect,
     swells: ground.swells.value.map((s) => s.clone()), post: ground.post.value.clone(), boil: ground.boil.value, pit: ground.pit.value,
     mouth: ridge.mouth.value.clone(), mouthDir: ridge.mouthDir.value.clone(), gulp: ridge.gulp.value, worm: ridge.worm.value.clone(),
     body: body!.visible, sky: sky!.position.clone(), puffs: puffs.object.visible,
@@ -64,6 +64,8 @@ export function fromOutside({ scene, camera }: View, extra: THREE.Object3D, arra
   puffs.clear();
   puffs.object.visible = true;
   scene.add(extra);
+  const { width, height } = gl.domElement;
+  camera.aspect = width / height;
   arrange();
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
@@ -88,6 +90,7 @@ export function fromOutside({ scene, camera }: View, extra: THREE.Object3D, arra
   ridge.gulp.value = before.gulp;
   ridge.worm.value.copy(before.worm);
   camera.fov = before.fov;
+  camera.aspect = before.aspect;
   camera.updateProjectionMatrix();
   camera.position.copy(before.position);
   camera.quaternion.copy(before.rotation);

@@ -8,6 +8,7 @@ import { ridge } from "../scene/ridge";
 import { height } from "../terrain/height";
 import type { View } from "./card";
 import { cloth, fromOutside } from "./outside";
+import { picture } from "./shape";
 
 /** The end of the round from outside: the player, tiny on the crest, and the creature at its true size. */
 
@@ -56,7 +57,7 @@ export function withPoster(view: View, { ending, strike }: Creature, draw: () =>
   const R = strike.radius;
   const night = env.dayPhase.value > 0.5;
   // Close to the sun, or the moon, and across the crest, where the dune falls away on both sides.
-  const towards = THREE.MathUtils.degToRad(night ? -28 : 25);
+  const towards = THREE.MathUtils.degToRad(night ? -28 : picture.tall ? 16.5 : 25);
   const ahead = new THREE.Vector3(Math.sin(towards), 0, -Math.cos(towards));
   const right = new THREE.Vector3(-ahead.z, 0, ahead.x);
   const crest = height(0, 0);
@@ -67,7 +68,7 @@ export function withPoster(view: View, { ending, strike }: Creature, draw: () =>
   const giant = ending === "below";
   const gap = 5 + (missed ? 2.4 : giant ? 1.2 : 1.9) * R;
   const y = crest + (missed ? 0.4 : 0.45) * R;
-  head.copy(ahead).multiplyScalar(gap).addScaledVector(right, (missed ? 0 : night ? (giant ? -0.24 : -0.5) : 0.62) * R - (missed ? 0.5 * R : 0)).setY(y);
+  head.copy(ahead).multiplyScalar(gap).addScaledVector(right, (missed ? 0 : night ? (giant ? -0.24 : -0.5) : 0.62) * R * (picture.tall && night ? 0.45 : 1) - (missed ? (picture.tall ? 0.2 : 0.5) * R : 0)).setY(y);
   facing.copy(ahead).multiplyScalar(missed ? -0.6 : -1).addScaledVector(right, missed ? -0.8 : -0.12).normalize();
 
   // Far enough back for its size, and as low as the dunes allow.
@@ -93,7 +94,7 @@ export function withPoster(view: View, { ending, strike }: Creature, draw: () =>
     person!.position.set(0, crest - 0.03, 0);
     person!.rotation.y = -towards;
 
-    camera.fov = 27;
+    camera.fov = picture.tall ? 40 : 27;
     camera.position.copy(eye);
     const wide = back * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     camera.lookAt(aim.set(0, crest + wide * 0.36, 0).addScaledVector(right, wide * 0.1));

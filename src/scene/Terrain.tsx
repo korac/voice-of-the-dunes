@@ -58,6 +58,32 @@ function wedge(index: number) {
   return g;
 }
 
+const shown: THREE.Object3D[] = [];
+const ray = new THREE.Vector3();
+const ahead = new THREE.Vector3();
+/**
+ * Every wedge reaches to the horizon, so the usual test by a sphere around it keeps nearly all of
+ * them. Called before every picture: shows those the camera can see.
+ */
+export function showWedges(camera: THREE.PerspectiveCamera) {
+  camera.getWorldDirection(ahead);
+  const { x, z } = camera.position;
+  const facing = Math.atan2(ahead.x, -ahead.z);
+  // From elsewhere, from behind the middle, or looking down at it, any of them may be in view.
+  let all = Math.hypot(x, z) > 1.5 || x * ahead.x + z * ahead.z < -0.05;
+  let wide = 0;
+  for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+    ray.set(a, b, 0.5).unproject(camera).sub(camera.position).normalize();
+    if (Math.abs(ray.y) > 0.8) all = true;
+    const off = Math.atan2(ray.x, -ray.z) - facing;
+    wide = Math.max(wide, Math.abs(Math.atan2(Math.sin(off), Math.cos(off))));
+  }
+  shown.forEach((mesh, i) => {
+    const off = -ARC / 2 + (ARC / SECTORS) * (i + 0.5) - facing;
+    mesh.visible = all || Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < wide + ARC / SECTORS / 2 + 0.25;
+  });
+}
+
 const vertexShader = /* glsl */ `
 out vec3 vWorld;
 uniform sampler2D surface;
@@ -373,7 +399,7 @@ export function Terrain({ bake }: { bake: Bake }) {
   return (
     <group name="terrain">
       {wedges.map((g, i) => (
-        <mesh key={i} geometry={g} material={material} />
+        <mesh key={i} ref={(mesh) => { if (mesh) shown[i] = mesh; }} geometry={g} material={material} />
       ))}
     </group>
   );

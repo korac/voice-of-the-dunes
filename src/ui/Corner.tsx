@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { phone } from "../device";
 import { useStore } from "../state";
 
 const IDLE_MS = 2500;
@@ -40,10 +41,12 @@ export function Corner() {
     wake();
     window.addEventListener("keydown", key);
     window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("keydown", key);
       window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
     };
   }, [toggleTheme, toggleMusic, toggleSounds]);
 
@@ -57,7 +60,7 @@ export function Corner() {
       {buttons.map(({ key, label, icon, toggle }) => (
         <button key={key} type="button" onClick={toggle} aria-label={label} aria-keyshortcuts={key} title={`${label} (${key})`}>
           <Icon d={icon} />
-          <kbd aria-hidden="true">{key}</kbd>
+          {!phone && <kbd aria-hidden="true">{key}</kbd>}
         </button>
       ))}
     </div>

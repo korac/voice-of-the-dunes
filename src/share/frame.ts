@@ -1,4 +1,4 @@
-import { HEIGHT, WIDTH } from "./card";
+import { picture } from "./shape";
 
 /** A thin frame of sand and sky, a little inside the edge of the picture. */
 
@@ -13,8 +13,8 @@ export function drawFrame(g: CanvasRenderingContext2D, night: boolean) {
   g.strokeStyle = g.fillStyle = color;
   g.shadowColor = "rgb(0 0 0 / 0.6)";
   g.shadowBlur = 8;
-  const [r, b] = [WIDTH - INSET, HEIGHT - INSET];
-  const [cx, cy] = [WIDTH / 2, HEIGHT / 2];
+  const [r, b] = [picture.width - INSET, picture.height - INSET];
+  const [cx, cy] = [picture.width / 2, picture.height / 2];
 
   /** Straight sides, corners scooped out. Open in the middle of the top and the bottom. */
   const line = (by: number, width: number, alpha: number, open: number) => {

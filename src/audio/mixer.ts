@@ -15,7 +15,7 @@ export type Hearing = {
 /** The whole soundscape on one context. */
 export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
   const kit = createKit(ctx);
-  /** The last step before the ears, or before a recording: keeps the loudest moments in bounds. */
+  /** The last step before the ears: keeps the loudest moments in bounds. */
   const finish = (out: AudioNode) => {
     // Whatever the limiter is too slow for is rounded off instead of clipped.
     const round = ctx.createWaveShaper();
@@ -108,12 +108,6 @@ export function createMixer(ctx: BaseAudioContext, destination: AudioNode) {
     song,
     turn(which: keyof typeof switches, on: boolean) {
       ease(switches[which].gain, on ? 1 : 0, 0.03);
-    },
-    /** Sends everything there, switched off or not. */
-    record(out: AudioNode) {
-      const all = finish(out);
-      sounding.connect(all);
-      playing.connect(all);
     },
     fist: (r: number, pan: number, at = ctx.currentTime) => {
       const side = ctx.createStereoPanner();

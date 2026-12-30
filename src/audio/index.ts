@@ -37,14 +37,6 @@ export function unlockAudio() {
   if (round.phase === "title") void music!.welcome();
 }
 
-/** The sound for a recording: all of it, whatever is switched off. */
-let recording: MediaStreamAudioDestinationNode | null = null;
-export function clipSound() {
-  if (!mixer || !(mixer.ctx instanceof AudioContext)) return null;
-  if (!recording) mixer.record((recording = mixer.ctx.createMediaStreamDestination()));
-  return recording.stream.getAudioTracks()[0];
-}
-
 useStore.subscribe((s, before) => {
   if (s.music !== before.music) mixer?.turn("music", s.music);
   if (s.sounds !== before.sounds) mixer?.turn("sounds", s.sounds);

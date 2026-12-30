@@ -1,5 +1,6 @@
 import { radiusOf } from "../game/strike";
-import { HEIGHT, WIDTH, write } from "./card";
+import { inTwo, write } from "./card";
+import { picture } from "./shape";
 
 /** The creature under the sand, drawn to scale with things everybody knows standing on top of it. */
 
@@ -129,18 +130,19 @@ function stamp(g: Pen, { draw, tall, wide }: Landmark, x: number, ground: number
 }
 
 export function drawChart(g: Pen, { length, line, title, night }: { length: number; line: string; title: string; night: boolean }) {
-  const sky = g.createLinearGradient(0, 0, 0, HEIGHT);
+  const sky = g.createLinearGradient(0, 0, 0, picture.height);
   const colors = night ? ["#070b1f", "#1a2040", "#3a3550"] : ["#5e1407", "#b8380b", "#f08a24"];
   colors.forEach((c, i) => sky.addColorStop(i * 0.33, c));
   g.fillStyle = sky;
-  g.fillRect(0, 0, WIDTH, HEIGHT);
+  g.fillRect(0, 0, picture.width, picture.height);
   const ink = night ? "#05060f" : "#200a05";
 
   const left = 90;
-  const long = WIDTH - 2 * left;
+  const long = picture.width - 2 * left;
   const scale = long / length;
   const thick = radiusOf(length) * scale;
-  const surface = 548;
+  const { tall } = picture;
+  const surface = tall ? 1040 : 548;
 
   if (night) {
     g.fillStyle = "#fff";
@@ -148,40 +150,40 @@ export function drawChart(g: Pen, { length, line, title, night }: { length: numb
     for (let i = 0; i < 260; i++) {
       const [a, b, c] = [0.754877, 0.569841, 0.381966].map((k) => (i * k) % 1);
       g.globalAlpha = 0.15 + 0.6 * c * c;
-      g.fillRect(a * WIDTH, b * surface, 1.2 + 1.2 * c, 1.2 + 1.2 * c);
+      g.fillRect(a * picture.width, b * surface, 1.2 + 1.2 * c, 1.2 + 1.2 * c);
     }
     g.globalAlpha = 1;
   }
   g.fillStyle = night ? "#e4e6ee" : "#ffe9c4";
   g.beginPath();
-  g.arc(1475, 170, night ? 34 : 70, 0, 7);
+  g.arc(tall ? 235 : 1475, tall ? 250 : 170, (night ? 34 : 70) * (tall ? 1.25 : 1), 0, 7);
   g.fill();
 
   // Dunes in the distance, then the sand, cut open.
   const dunes = (base: number, high: number, color: string, turn: number) => {
     g.fillStyle = color;
     g.beginPath();
-    g.moveTo(0, HEIGHT);
-    for (let x = 0; x <= WIDTH; x += 8) g.lineTo(x, base - high * Math.abs(Math.sin(x / 260 + turn)) ** 1.6 - 0.4 * high * Math.sin(x / 610 + turn));
-    g.lineTo(WIDTH, HEIGHT);
+    g.moveTo(0, picture.height);
+    for (let x = 0; x <= picture.width; x += 8) g.lineTo(x, base - high * Math.abs(Math.sin(x / 260 + turn)) ** 1.6 - 0.4 * high * Math.sin(x / 610 + turn));
+    g.lineTo(picture.width, picture.height);
     g.fill();
   };
   dunes(surface - 14, 70, night ? "#232743" : "#a5380f", 0.6);
   dunes(surface - 4, 34, night ? "#1c1f37" : "#872b0c", 2.2);
-  const sand = g.createLinearGradient(0, surface, 0, HEIGHT);
+  const sand = g.createLinearGradient(0, surface, 0, picture.height);
   sand.addColorStop(0, night ? "#4a4c66" : "#c9762f");
   sand.addColorStop(1, night ? "#23243a" : "#6b2b10");
   g.fillStyle = sand;
-  g.fillRect(0, surface, WIDTH, HEIGHT - surface);
+  g.fillRect(0, surface, picture.width, picture.height - surface);
 
   // The biggest things that fit, spread over its length.
   // A wide one carries its name on itself, so it may reach higher.
   const inside = (l: Landmark) => l.wide > 0.8 && l.tall * scale > 400;
-  const fitting = landmarks.filter((l) => l.tall * scale < (inside(l) ? 480 : 455) && l.tall * scale > 42).slice(-3);
-  const places = [0.3, 0.55, 0.79].slice(0, fitting.length);
+  const fitting = landmarks.filter((l) => l.tall * scale < (tall ? 830 : inside(l) ? 480 : 455) && l.tall * scale > 42).slice(tall ? -2 : -3);
+  const places = tall ? [0.42, 0.78] : [0.3, 0.55, 0.79];
   const label = (text: string, x: number, y: number) => {
     g.fillStyle = "#fff";
-    write(g, text, x, y, 420, 24, 0.4);
+    write(g, text, x, y, 420, tall ? 30 : 24, 0.4);
   };
   const tiny = person.tall * scale;
   const you = left + long * 0.1;
@@ -249,8 +251,9 @@ export function drawChart(g: Pen, { length, line, title, night }: { length: numb
     g.lineTo(x, rule + 9);
   }
   g.stroke();
-  write(g, line, WIDTH / 2, HEIGHT - 112, 420, 56, 0.8);
+  if (tall) return inTwo(g, line, title);
+  write(g, line, picture.width / 2, picture.height - 112, 420, 56, 0.8);
   g.globalAlpha = 0.85;
-  write(g, title, WIDTH / 2, HEIGHT - 68, 400, 23, 4);
+  write(g, title, picture.width / 2, picture.height - 68, 400, 23, 4);
   g.globalAlpha = 1;
 }

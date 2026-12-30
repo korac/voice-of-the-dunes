@@ -4,7 +4,6 @@ import { config } from "../config";
 import { reducedMotion, type Theme, useStore } from "../state";
 import { createBake } from "../terrain/bake";
 import { height } from "../terrain/height";
-import { updateClip } from "../game/clip";
 import { pointer } from "../game/controls";
 import { debug, plant, round, stage, step } from "../game/round";
 import { CameraRig } from "./CameraRig";
@@ -80,7 +79,6 @@ export function Scene() {
       useStore.setState({ entered: true });
       stage(staged.length, staged.ending);
     }
-    updateClip(gl.domElement);
   });
 
   useEffect(() => {

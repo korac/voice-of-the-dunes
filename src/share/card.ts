@@ -8,26 +8,27 @@ import { drawChart } from "./chart";
 import { type Design, designs } from "./design";
 import { drawFrame } from "./frame";
 import { withPoster } from "./poster";
+import { picture, shape } from "./shape";
 
 /**
  * The pictures on the result screen, to be saved and posted. They are taken from the running
  * scene: right after a frame is drawn, the canvas still holds it.
  */
 
-export const WIDTH = 1600;
-export const HEIGHT = 900;
-export type View = { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; /** Draws a frame, as the player sees it or with this much light. */ draw: (light?: number) => void };
+export type View = { gl: THREE.WebGLRenderer; scene: THREE.Scene; camera: THREE.PerspectiveCamera; /** Draws a frame, as the player sees it or with this much light. */ draw: (light?: number) => void; /** Makes the canvas this big, or as it was. */ resize: (to?: { width: number; height: number }) => void };
 
 /** When the last thing seen is at its best, in seconds of the strike, counted from its end or its closest. */
-const MOMENT = { swallowed: -0.75, missed: -0.06 };
+const MOMENT = { swallowed: -0.95, missed: -0.1 };
+/** It is seen from a little further off, so that more of the worm and the land fits: degrees from top to bottom. */
+const WIDE = { wide: 64, tall: 80 };
 
 let still: HTMLCanvasElement | null = null;
 let made = false;
 
 function sheet() {
   const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = HEIGHT;
+  canvas.width = picture.width;
+  canvas.height = picture.height;
   return canvas;
 }
 
@@ -35,14 +36,14 @@ function sheet() {
 function copy(from: HTMLCanvasElement, extra = 0) {
   const to = sheet();
   const g = to.getContext("2d")!;
-  const scale = Math.max(WIDTH / from.width, HEIGHT / from.height);
+  const scale = Math.max(picture.width / from.width, picture.height / from.height);
   const [w, h] = [from.width * scale, from.height * scale];
   g.imageSmoothingQuality = "high";
-  g.drawImage(from, (WIDTH - w) / 2, (HEIGHT - h) / 2, w, h);
+  g.drawImage(from, (picture.width - w) / 2, (picture.height - h) / 2, w, h);
   if (extra) {
     g.globalCompositeOperation = "lighter";
     g.globalAlpha = extra;
-    g.drawImage(from, (WIDTH - w) / 2, (HEIGHT - h) / 2, w, h);
+    g.drawImage(from, (picture.width - w) / 2, (picture.height - h) / 2, w, h);
     g.globalCompositeOperation = "source-over";
     g.globalAlpha = 1;
   }
@@ -60,30 +61,45 @@ export function write(g: CanvasRenderingContext2D, text: string, x: number, y: n
 }
 const title = names.title.replace(/\b\w/g, (c) => c.toUpperCase());
 
+/** At the bottom of an upright picture. There the line is broken before the number. */
+export function inTwo(g: CanvasRenderingContext2D, line: string, title: string) {
+  const [, first, second] = /^(.* by an?) (.*)$/.exec(line) ?? ["", "", line];
+  const { width, height } = picture;
+  g.fillStyle = "#fff";
+  write(g, first, width / 2, height - 238, 400, 58, 0.8);
+  write(g, second, width / 2, height - 158, 420, 80, 0.8);
+  g.globalAlpha = 0.8;
+  write(g, title, width / 2, height - 86, 400, 34, 5);
+  g.globalAlpha = 1;
+}
+
 /** Like a frame of a film, with its subtitle. */
 function captionStill(g: CanvasRenderingContext2D, line: string) {
-  const [above, below] = [66, 172];
+  const [above, below] = picture.tall ? [66, 330] : [66, 172];
   g.fillStyle = "#000";
-  g.fillRect(0, 0, WIDTH, above);
-  g.fillRect(0, HEIGHT - below, WIDTH, below);
+  g.fillRect(0, 0, picture.width, above);
+  g.fillRect(0, picture.height - below, picture.width, below);
+  if (picture.tall) return inTwo(g, line, title);
   g.fillStyle = "#fff";
-  write(g, line, WIDTH / 2, HEIGHT - 104, 400, 46, 0.8);
+  write(g, line, picture.width / 2, picture.height - 104, 400, 46, 0.8);
   g.globalAlpha = 0.75;
-  write(g, title, WIDTH / 2, HEIGHT - 64, 400, 24, 4);
+  write(g, title, picture.width / 2, picture.height - 64, 400, 24, 4);
   g.globalAlpha = 1;
 }
 
 /** Like the bottom of a film poster. */
 function captionPoster(g: CanvasRenderingContext2D, line: string) {
-  const shade = g.createLinearGradient(0, HEIGHT - 360, 0, HEIGHT);
+  const deep = picture.tall ? 620 : 360;
+  const shade = g.createLinearGradient(0, picture.height - deep, 0, picture.height);
   shade.addColorStop(0, "rgb(0 0 0 / 0)");
   shade.addColorStop(1, "rgb(0 0 0 / 0.72)");
   g.fillStyle = shade;
-  g.fillRect(0, HEIGHT - 360, WIDTH, 360);
+  g.fillRect(0, picture.height - deep, picture.width, deep);
+  if (picture.tall) return inTwo(g, line, title);
   g.fillStyle = "#fff";
-  write(g, line, WIDTH / 2, HEIGHT - 122, 420, 66, 1);
+  write(g, line, picture.width / 2, picture.height - 122, 420, 66, 1);
   g.globalAlpha = 0.85;
-  write(g, title, WIDTH / 2, HEIGHT - 72, 400, 27, 5);
+  write(g, title, picture.width / 2, picture.height - 72, 400, 27, 5);
   g.globalAlpha = 1;
 }
 
@@ -100,7 +116,7 @@ async function finish(sheets: Record<Design, HTMLCanvasElement>) {
       else (design === "still" ? captionStill : captionPoster)(g, line);
       drawFrame(g, night);
       const blob = await new Promise<Blob | null>((done) => sheets[design].toBlob(done, "image/png"));
-      return blob && { design, blob, url: URL.createObjectURL(blob) };
+      return blob && { design, blob, url: URL.createObjectURL(blob), width: g.canvas.width, height: g.canvas.height };
     }),
   );
   const cards = pictures.filter((p) => p !== null);
@@ -116,10 +132,25 @@ export function takeCard(view: View) {
   // Whoever falls into a giant sees next to nothing of it. That one is taken from above, afterwards.
   if (!still && round.phase === "strike" && c.ending !== "below") {
     const end = c.ending === "missed" ? c.strike.close : config.strike[c.ending];
-    if (round.time >= end + MOMENT[c.ending]) still = copy(view.gl.domElement, useStore.getState().theme === "dark" ? 0.35 : 0.6);
+    if (round.time >= end + MOMENT[c.ending]) {
+      shape();
+      const { camera } = view;
+      const { fov } = camera;
+      camera.fov = picture.tall ? WIDE.tall : WIDE.wide;
+      camera.updateProjectionMatrix();
+      view.draw();
+      still = copy(view.gl.domElement, useStore.getState().theme === "dark" ? 0.35 : 0.6);
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      // Nobody has seen it: the frame itself is drawn again.
+      view.draw();
+    }
   }
   if (round.phase !== "result") return;
   made = true;
+  if (!still) shape();
+  // Held upright, a phone's canvas is too narrow, and has too few pixels.
+  if (picture.tall) view.resize(picture);
   let poster = sheet();
   // Posts are looked at small, and by daylight.
   const light = useStore.getState().theme === "dark" ? 1.5 : 1.9;
@@ -133,6 +164,7 @@ export function takeCard(view: View) {
       still = copy(view.gl.domElement);
     });
   // The player never sees it happen: the same frame is drawn again as it was.
+  if (picture.tall) view.resize();
   view.draw();
   void finish({ poster, still: still ?? sheet(), chart: sheet() });
 }

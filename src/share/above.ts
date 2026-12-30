@@ -8,6 +8,7 @@ import { shader, solidGLSL } from "../scene/shader";
 import { height, noiseGLSL } from "../terrain/height";
 import type { View } from "./card";
 import { cloth, fromOutside } from "./outside";
+import { picture } from "./shape";
 
 /** A giant takes the player from below. Seen by a bird: the open mouth in the sand, full of sand, and somebody going under in it. */
 
@@ -236,8 +237,8 @@ export function withAbove(view: View, { strike }: Creature, draw: () => void) {
     camera.fov = 34;
     const tilt = degToRad(24);
     const towards = degToRad(night ? -28 : 25);
-    const wide = 1.24 * R; // half of what the picture shows across: the mouth is too big for it
-    const far = wide / (Math.tan(degToRad(camera.fov / 2)) * (16 / 9));
+    const wide = (picture.tall ? 1.02 : 1.24) * R; // half of what the picture shows across: the mouth is too big for it
+    const far = wide / (Math.tan(degToRad(camera.fov / 2)) * (picture.width / picture.height));
     const back = Math.sin(tilt) * far;
     camera.position.set(-Math.sin(towards) * back, rim + Math.cos(tilt) * far, Math.cos(towards) * back);
     camera.lookAt(0, rim - 0.1 * R, 0);
