@@ -64,6 +64,8 @@ const fresh = (last: Point | null) => {
     spot,
     resonance: resonanceMap(spot, Math.random() * 500),
     device: null as (Point & { resonance: number }) | null,
+    /** Since it began. */
+    seconds: 0,
     /** 0 to 1. */
     wound: 0,
     winding: false,
@@ -234,6 +236,7 @@ export function nearness() {
 
 export function step(dt: number) {
   round.time += dt;
+  round.seconds += dt;
   round.sinceStrike += dt;
   if (round.fist && (round.fist.in -= dt) <= 0) {
     const { x, z } = round.fist;

@@ -193,4 +193,7 @@ export const config = {
     ],
     blend: 5,
   },
+
+  /** Where the counts of `src/stats` go: PostHog, in the EU. The key is no secret, it is in the page. */
+  stats: { key: "phc_xzveBzw5ZLqvqNErYo37tKG2uFQTzUegqM9bdRcNJJz6", host: "https://eu.i.posthog.com", /** Seconds after the page opens. */ after: 1 },
 } as const;

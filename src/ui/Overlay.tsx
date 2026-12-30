@@ -6,6 +6,7 @@ import { names, resultLine } from "../names";
 import { designName, favourite, remember } from "../share/design";
 import { fileName, saveFile } from "../share/save";
 import { useStore } from "../state";
+import { countPicture } from "../stats/rounds";
 import { SongLabel } from "./SongLabel";
 
 const Tap = phone ? "Tap" : "Click";
@@ -80,6 +81,7 @@ function Result() {
   const line = result ? resultLine(result.length, result.ending === "missed") : "";
   /** A page cannot attach a picture to a post. It can leave it in the clipboard. */
   const share = async (e: React.MouseEvent) => {
+    countPicture("shared", card?.design ?? null, result!);
     // Phones can: they hand it to whichever app is chosen.
     const files = card && [new File([card.blob], fileName(line), { type: card.blob.type })];
     if (phone && files && navigator.canShare?.({ files })) {
@@ -112,7 +114,7 @@ function Result() {
       )}
       <div className="actions" inert={!shown}>
         <a href={shareLink(line)} target="_blank" rel="noopener" onClick={share}>{phone && "canShare" in navigator ? "Share" : "Share on X"}</a>
-        {card && <button type="button" onClick={() => saveFile(card.blob, line)}>Save image</button>}
+        {card && <button type="button" onClick={() => { countPicture("saved", card.design, result!); saveFile(card.blob, line); }}>Save image</button>}
       </div>
       <p aria-live="polite">{copied ? "Image copied. Paste it into your post." : `${Tap} to try again`}</p>
     </section>
