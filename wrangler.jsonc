@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Files only, no code on the server: Cloudflare does not charge for those, however many ask for them.
+  "name": "the-voice-of-the-dunes",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
+  // A temporary address for trying it out, before the domain is connected.
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false
+}

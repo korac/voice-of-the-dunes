@@ -6,6 +6,7 @@ A short browser game. Knock on the sand, plant the thumper, wait.
 npm install
 npm run dev      # http://localhost:5173
 npm run phone    # over https on your network, for trying it on a phone
+npm run deploy   # build and put it online, on Cloudflare (`npx wrangler login` once before)
 npm run build    # into dist/, any static host will do
 ```
 
