@@ -168,6 +168,10 @@ void main() {
   vec2 p = vWorld.xz;
 
   vec2 uv = toPolar(p);
+  // Straight behind the player the angle jumps from one end to the other. Counted from the front
+  // it does not, or a line of coarse pixels would show where the two ends meet.
+  float fromBehind = fract(uv.x + 0.5) - 0.5;
+  if (fwidth(fromBehind) < fwidth(uv.x) - 1e-3) uv.x = fromBehind;
   vec4 s = texture(surface, uv);
   vec3 N0 = normalize(vec3(-s.y, 1.0, -s.z));
   float steep = length(s.yz);

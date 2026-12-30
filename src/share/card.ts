@@ -8,6 +8,7 @@ import { drawChart } from "./chart";
 import { type Design, designs } from "./design";
 import { drawFrame } from "./frame";
 import { withPoster } from "./poster";
+import { shadeAllAround } from "../terrain/bake";
 import { picture, shape } from "./shape";
 
 /**
@@ -154,6 +155,7 @@ export function takeCard(view: View) {
   let poster = sheet();
   // Posts are looked at small, and by daylight.
   const light = useStore.getState().theme === "dark" ? 1.5 : 1.9;
+  shadeAllAround();
   withPoster(view, c, () => {
     view.draw(light);
     poster = copy(view.gl.domElement);

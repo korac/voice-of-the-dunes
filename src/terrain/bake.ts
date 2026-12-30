@@ -48,6 +48,12 @@ function target(w: number, h: number, mipmaps: boolean, format: THREE.PixelForma
   return t;
 }
 
+/**
+ * Behind the player nothing is shaded, because nobody looks there. The pictures of the round do:
+ * call this right before one is taken. It holds until the light moves on.
+ */
+export let shadeAllAround = () => {};
+
 export function createBake(gl: THREE.WebGLRenderer) {
   const surface = target(4096, 2048, true, THREE.RGBAFormat);
   const shadow = target(2048, 1024, false, THREE.RGFormat);
@@ -83,15 +89,16 @@ export function createBake(gl: THREE.WebGLRenderer) {
     glslVersion: THREE.GLSL3,
     depthTest: false,
     vertexShader,
-    uniforms: { surface: { value: surface.texture }, keyDir: env.keyDir },
+    uniforms: { surface: { value: surface.texture }, keyDir: env.keyDir, all: { value: false } },
     fragmentShader: /* glsl */ `
       in vec2 vUv;
       out vec4 outColor;
       uniform sampler2D surface;
       uniform vec3 keyDir;
+      uniform bool all;
       ${polarGLSL}
       void main() {
-        if (abs(vUv.x - 0.5) > 0.35) { outColor = vec4(-100.0, 1.0, 0.0, 0.0); return; }
+        if (!all && abs(vUv.x - 0.5) > 0.35) { outColor = vec4(-100.0, 1.0, 0.0, 0.0); return; }
         vec2 p = fromPolar(vUv);
         float flatLen = max(length(keyDir.xz), 1e-4);
         vec2 dir = keyDir.xz / flatLen;
@@ -132,6 +139,11 @@ export function createBake(gl: THREE.WebGLRenderer) {
 
   render(surfaceMaterial, surface);
   const baked = new THREE.Vector3(0, -2, 0);
+  shadeAllAround = () => {
+    shadowMaterial.uniforms.all.value = true;
+    render(shadowMaterial, shadow);
+    shadowMaterial.uniforms.all.value = false;
+  };
 
   return {
     surface: surface.texture,
