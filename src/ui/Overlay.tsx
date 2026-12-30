@@ -9,6 +9,8 @@ import { useStore } from "../state";
 import { SongLabel } from "./SongLabel";
 
 const Tap = phone ? "Tap" : "Click";
+/** On a narrow screen it breaks before "of the Dunes", not in the middle of it. */
+const title = names.title.replace(" of the ", " of\u00a0the\u00a0");
 
 /** The ring at the pointer: small on touchable sand, filling while the button is held. Around a finger it is wider, and gone with it. */
 function Ring() {
@@ -154,7 +156,7 @@ export function Overlay() {
   return (
     <>
       <header className="title" data-shown={phase === "title"}>
-        <h1>{names.title}</h1>
+        <h1>{title}</h1>
         <p className="headphones">Headphones recommended<Headphones /></p>
         <p className="begin">{entered ? `${Tap} to begin` : `${Tap} to enter`}</p>
       </header>

@@ -59,11 +59,11 @@ export function write(g: CanvasRenderingContext2D, text: string, x: number, y: n
   if ("letterSpacing" in g) g.letterSpacing = `${spacing}px`;
   g.fillText(text, align === "center" ? x + spacing / 2 : x, y);
 }
-const title = names.title.replace(/\b\w/g, (c) => c.toUpperCase());
+const { title } = names;
 
 /** At the bottom of an upright picture. There the line is broken before the number. */
 export function inTwo(g: CanvasRenderingContext2D, line: string, title: string) {
-  const [, first, second] = /^(.* by an?) (.*)$/.exec(line) ?? ["", "", line];
+  const [, first, second] = /^(\D+) (\d.*)$/.exec(line) ?? ["", "", line];
   const { width, height } = picture;
   g.fillStyle = "#fff";
   write(g, first, width / 2, height - 238, 400, 58, 0.8);

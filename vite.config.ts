@@ -2,14 +2,14 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { description, names } from "./src/names.ts";
+import { description, domain, names } from "./src/names.ts";
 
 /**
  * Link previews need a full address for their image. Vercel gives one by itself;
- * anywhere else, build with SITE_URL=https://example.com.
+ * SITE_URL=https://example.com overrides it.
  */
 const { SITE_URL, VERCEL_PROJECT_PRODUCTION_URL: vercel } = process.env;
-const site = (SITE_URL ?? (vercel ? `https://${vercel}` : "")).replace(/\/$/, "");
+const site = (SITE_URL ?? `https://${vercel ?? domain}`).replace(/\/$/, "");
 
 /**
  * For `npm run phone`. A phone tells how it is held only on https, so the development server
