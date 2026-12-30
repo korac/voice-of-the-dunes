@@ -9,8 +9,8 @@
     { "pattern": "voiceofthedunes.art", "custom_domain": true },
     { "pattern": "www.voiceofthedunes.art", "custom_domain": true }
   ],
-  // A temporary address for trying it out, until the domain works.
-  "workers_dev": true,
+  // Only at its own address, not at a second one on workers.dev.
+  "workers_dev": false,
   "preview_urls": false,
   "send_metrics": false
 }
