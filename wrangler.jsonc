@@ -4,7 +4,12 @@
   "name": "the-voice-of-the-dunes",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./dist", "not_found_handling": "single-page-application" },
-  // A temporary address for trying it out, before the domain is connected.
+  // Cloudflare makes the DNS records and certificates for these by itself.
+  "routes": [
+    { "pattern": "voiceofthedunes.art", "custom_domain": true },
+    { "pattern": "www.voiceofthedunes.art", "custom_domain": true }
+  ],
+  // A temporary address for trying it out, until the domain works.
   "workers_dev": true,
   "preview_urls": false,
   "send_metrics": false
