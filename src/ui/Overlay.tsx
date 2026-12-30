@@ -70,6 +70,14 @@ function useHint() {
 const shareLink = (line: string) =>
   `https://x.com/intent/post?${new URLSearchParams({ text: line, url: window.location.origin + window.location.pathname })}`;
 
+function X() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M18.901 1.153h3.68l-8.04 9.19L24 22.846h-7.406l-5.8-7.584-6.638 7.584H.474l8.6-9.83L0 1.154h7.594l5.243 6.932ZM17.61 20.644h2.039L6.486 3.24H4.298Z" />
+    </svg>
+  );
+}
+
 function Result() {
   const shown = useStore((s) => s.phase === "result");
   const result = useStore((s) => s.result);
@@ -79,6 +87,7 @@ function Result() {
   const [copied, setCopied] = useState(false);
   useEffect(() => setCopied(false), [card]);
   const line = result ? resultLine(result.length, result.ending === "missed") : "";
+  const menu = phone && "canShare" in navigator;
   /** A page cannot attach a picture to a post. It can leave it in the clipboard. */
   const share = async (e: React.MouseEvent) => {
     countPicture("shared", card?.design ?? null, result!);
@@ -113,7 +122,7 @@ function Result() {
         </div>
       )}
       <div className="actions" inert={!shown}>
-        <a href={shareLink(line)} target="_blank" rel="noopener" onClick={share}>{phone && "canShare" in navigator ? "Share" : "Share on X"}</a>
+        <a href={shareLink(line)} target="_blank" rel="noopener" aria-label={menu ? undefined : "Share on X"} onClick={share}>{menu ? "Share" : <>Share on<X /></>}</a>
         {card && <button type="button" onClick={() => { countPicture("saved", card.design, result!); saveFile(card.blob, line); }}>Save image</button>}
       </div>
       <p aria-live="polite">{copied ? "Image copied. Paste it into your post." : `${Tap} to try again`}</p>

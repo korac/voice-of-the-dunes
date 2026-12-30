@@ -136,6 +136,7 @@ p, h1, h2 { margin: 0; }
   cursor: pointer;
   transition: background 0.2s, color 0.2s;
 }
+.actions svg { height: 0.84em; margin: 0 0 4px 0.45em; } /* level with the letters */
 .actions a:hover, .actions button:hover { background: #fff; color: #14100d; }
 .result[data-shown="true"] :is(.actions, .cards) { pointer-events: auto; }
 
